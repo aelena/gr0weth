@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../data/model_api.dart';
+import '../data/passages.dart';
 import '../data/secrets.dart';
 import '../data/settings.dart';
 import '../data/text_folder.dart';
@@ -15,12 +17,13 @@ import 'texts_controller.dart';
 /// Asks when the user says so, and holds the answers for each text. It changes
 /// a text only through [apply].
 class AssistantController extends ChangeNotifier {
-  AssistantController(this._settings, this._secrets) {
+  AssistantController(this._settings, this._secrets, this._highlights) {
     _place = _settings.place;
   }
 
   final Settings _settings;
   final Secrets _secrets;
+  final ScholionHighlights _highlights;
 
   Place? _place;
   Asking? _asking;
@@ -93,16 +96,44 @@ class AssistantController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Takes in what Scholion exported, and says what it was.
+  Future<void> addQuotes(List<String> exports) async {
+    _trouble = null;
+    final said = <String>[];
+    for (final json in exports) {
+      try {
+        final (:title, :count) = await _highlights.add(json);
+        said.add('$count from “$title”');
+      } on FormatException {
+        _trouble = 'Only what Scholion exports as JSON can be added.';
+      } on FileSystemException {
+        _trouble = 'The quotes cannot be kept on this device.';
+      }
+    }
+    _added = said.isEmpty ? null : 'Added ${said.join(', ')}.';
+    if (!_isGone) notifyListeners();
+  }
+
+  String? _added;
+
+  /// What was last added.
+  String? get added => _added;
+
+  /// How many passages a model is given to choose from.
+  static const _choice = 150;
+
   /// Asks about the selection in [entry], or else the whole text.
   Future<void> ask(Help help, TextEntry entry) async {
     final place = _place;
     final writing = entry.writing;
-    if (isAsking || place == null || writing == null) return;
+    final isQuotes = help == Help.quotes;
+    if (isAsking || writing == null || place == null && !isQuotes) return;
     final selection = writing.selection;
     final text = selection.isCollapsed
         ? writing.text
         : writing.textIn(selection.start, selection.end);
     _trouble = null;
+    _added = null;
     if (text.trim().isEmpty) return;
     final asking = Asking();
     _asking = asking;
@@ -110,6 +141,21 @@ class AssistantController extends ChangeNotifier {
     _about = entry;
     notifyListeners();
     try {
+      final passages = isQuotes
+          ? await _highlights.search(text, limit: _choice)
+          : const <({Passage passage, bool isNear})>[];
+      if (isQuotes && passages.isEmpty) {
+        throw const NoAnswer('There are no quotes to choose from yet.');
+      }
+      if (place == null) {
+        // Without a model, by the words they share.
+        _put(entry, help, [
+          for (final one in passages.take(7))
+            if (one.isNear) Suggestion(help.name, '', source: one.passage),
+        ]);
+        return;
+      }
+      final choice = [for (final one in passages) one.passage];
       final key = place.service.takesKey
           ? await _secrets.read(_secret(place))
           : null;
@@ -118,7 +164,7 @@ class AssistantController extends ChangeNotifier {
         throw NoAnswer('There is no key for ${place.service.title} yet.');
       }
       if (asking.isOff) return;
-      final question = questionFor(help, place, text);
+      final question = questionFor(help, place, text, passages: choice);
       _sent[entry] = question;
       final answer = await asking.send(place, question, key);
       if (asking.isOff) return;
@@ -127,14 +173,13 @@ class AssistantController extends ChangeNotifier {
         help,
         text: text,
         model: answer.model,
+        passages: choice,
       );
-      _answers[entry] = [
-        ...found,
-        // The same word asked again takes the place of its last answer.
-        ...?_answers[entry]?.where((s) => s.kind != help.name),
-      ];
+      _put(entry, help, found);
     } on NoAnswer catch (error) {
       if (!asking.isOff) _trouble = error.why;
+    } on FileSystemException {
+      _trouble = 'The quotes cannot be read.';
     } on PlatformException {
       _trouble = 'The system does not give the key.';
     } finally {
@@ -146,6 +191,13 @@ class AssistantController extends ChangeNotifier {
       if (!_isGone) notifyListeners();
     }
   }
+
+  /// The same word asked again takes the place of its last answer.
+  void _put(TextEntry entry, Help help, List<Suggestion> found) =>
+      _answers[entry] = [
+        ...found,
+        ...?_answers[entry]?.where((s) => s.kind != help.name),
+      ];
 
   @visibleForTesting
   void show(TextEntry entry, List<Suggestion> suggestions) {
@@ -184,6 +236,29 @@ class AssistantController extends ChangeNotifier {
     dismiss(entry, suggestion);
   }
 
+  /// Puts the quote and where it is from under the paragraph with the caret.
+  void insert(TextEntry entry, Suggestion suggestion) {
+    final (writing, source) = (entry.writing, suggestion.source);
+    if (writing == null || source == null) return;
+    final line = writing.lineAt(writing.selection.end);
+    final own = writing.lines[line].text;
+    final at = writing.startOf(line) + own.length;
+    bool isBlank(int i) =>
+        i < 0 ||
+        i >= writing.lines.length ||
+        writing.lines[i].text.trim().isEmpty;
+    final before = own.trim().isNotEmpty
+        ? '\n\n'
+        : isBlank(line - 1)
+        ? ''
+        : '\n';
+    writing.replace(
+      at,
+      at,
+      '$before${source.markdown}${isBlank(line + 1) ? '' : '\n'}',
+    );
+  }
+
   Future<void> _keeping = Future.value();
 
   /// Writes [suggestion] into the notes beside the text.
@@ -219,6 +294,7 @@ class AssistantController extends ChangeNotifier {
     if (suggestion.passage case final passage?)
       '> ${passage.replaceAll('\n', '\n> ')}',
     if (suggestion.correction case final correction?) '→ $correction',
+    if (suggestion.source case final source?) source.markdown,
     if (suggestion.words.isNotEmpty) suggestion.words,
     ?suggestion.place,
   ].join('\n\n');

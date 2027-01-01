@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import '../data/model_api.dart';
+import '../data/passages.dart';
 import '../writing/marks.dart';
 import 'suggestion.dart';
 
@@ -31,6 +32,11 @@ Find the errors of spelling, punctuation and grammar.
 Make editorial remarks: repetition, gaps in the reasoning, ambiguity, rhythm, things promised and not delivered. At most seven, the weightiest first.
 - "words" says what happens in the passage and why it may trouble a reader. It does not say how to phrase it instead.
 - "lead" is empty.''',
+  Help.quotes: '''
+The user message ends with numbered passages that the writer marked in books, after the line "MARKED IN BOOKS". Choose those that belong beside the text because they support it, oppose it or open it up. At most five, the best first, and none when none fits. A shared word alone is no reason. They may be in another language than the text.
+- "number" is the number of the passage. Do not repeat its words.
+- "passage" is the place in the text that it belongs to.
+- "words" says in one sentence what the one has to do with the other.''',
   Help.parallels: '''
 Name ideas that stand near the text, against it, or in the same shape in another field. At most five, and not the obvious ones.
 - "words" says in your own words what the idea is and how it touches the passage.
@@ -42,9 +48,11 @@ Help the writer go further: questions the text raises and does not answer, conce
 };
 
 Map<String, Object> _schema(Help help) {
-  final names = help == Help.correct
-      ? ['passage', 'correction', 'words']
-      : ['passage', 'words', 'lead'];
+  final names = switch (help) {
+    Help.correct => ['passage', 'correction', 'words'],
+    Help.quotes => ['number', 'passage', 'words'],
+    _ => ['passage', 'words', 'lead'],
+  };
   return {
     'type': 'object',
     'properties': {
@@ -53,7 +61,8 @@ Map<String, Object> _schema(Help help) {
         'items': {
           'type': 'object',
           'properties': {
-            for (final name in names) name: {'type': 'string'},
+            for (final name in names)
+              name: {'type': name == 'number' ? 'integer' : 'string'},
           },
           'required': names,
           'additionalProperties': false,
@@ -65,10 +74,23 @@ Map<String, Object> _schema(Help help) {
   };
 }
 
-Question questionFor(Help help, Place place, String text) => question(
+/// [passages] are those to choose from for [Help.quotes].
+Question questionFor(
+  Help help,
+  Place place,
+  String text, {
+  List<Passage> passages = const [],
+}) => question(
   place,
   task: '$_rules\n\n${_tasks[help]!}',
-  text: withoutNotes(text),
+  text: [
+    withoutNotes(text),
+    if (help == Help.quotes) ...[
+      'MARKED IN BOOKS',
+      for (final (i, passage) in passages.indexed)
+        '${i + 1}. ${passage.text}\n(${passage.reference})',
+    ],
+  ].join('\n\n'),
   schema: _schema(help),
 );
 
@@ -79,6 +101,7 @@ List<Suggestion> suggestionsIn(
   Help help, {
   required String text,
   required String model,
+  List<Passage> passages = const [],
 }) {
   final List<dynamic> items;
   try {
@@ -103,6 +126,20 @@ List<Suggestion> suggestionsIn(
           words,
           passage: passage,
           correction: correction,
+          model: model,
+        ),
+      );
+      continue;
+    }
+    if (help == Help.quotes) {
+      final number = item['number'];
+      if (number is! int || number < 1 || number > passages.length) continue;
+      found.add(
+        Suggestion(
+          help.name,
+          words,
+          passage: isThere ? passage : null,
+          source: passages[number - 1],
           model: model,
         ),
       );

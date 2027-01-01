@@ -1,5 +1,7 @@
+import '../data/passages.dart';
+
 /// The words that ask the assistant for something.
-enum Help { correct, edit, parallels, deepen }
+enum Help { correct, edit, quotes, parallels, deepen }
 
 /// What the assistant says in the margin.
 class Suggestion {
@@ -8,7 +10,7 @@ class Suggestion {
     this.words, {
     this.passage,
     this.correction,
-    this.quote,
+    this.source,
     this.place,
     this.model,
   });
@@ -24,10 +26,10 @@ class Suggestion {
   /// grammar only.
   final String? correction;
 
-  /// A passage from a source the app holds.
-  final String? quote;
+  /// A quote, which the app holds itself and no model wrote.
+  final Passage? source;
 
-  /// Where [quote] is, or `unverified` for what a model only remembers.
+  /// What a model only remembers, which begins with `unverified`.
   final String? place;
 
   /// The model that said it.

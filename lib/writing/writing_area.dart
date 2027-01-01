@@ -239,10 +239,21 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
   String? _linkAt(int offset) {
     final index = _text.lineAt(offset);
     final at = offset - _text.startOf(index);
-    return linksIn(_text.lines[index].text)
-        .where((link) => link.start <= at && link.end >= at)
-        .firstOrNull
-        ?.target;
+    final line = _text.lines[index].text;
+    bool holds(int start, int end) => start <= at && end >= at;
+    for (final link in linksIn(line)) {
+      if (holds(link.start, link.end)) return link.target;
+    }
+    for (final link in webLinkPattern.allMatches(line)) {
+      final address = link[2]!.substring(1, link[2]!.length - 1);
+      if (holds(link.start, link.end)) {
+        return outsideAddress(address) == null ? null : address;
+      }
+    }
+    for (final address in addressPattern.allMatches(line)) {
+      if (holds(address.start, address.end)) return address[0];
+    }
+    return null;
   }
 
   void _followCaret() {

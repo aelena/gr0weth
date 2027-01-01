@@ -39,6 +39,10 @@ typedef TextLink = ({int start, int end, String target, String words});
 
 final textLinkPattern = RegExp(r'\[\[([^\[\]|\n]+)(?:\|([^\[\]|\n]*))?\]\]');
 
+/// `[words](address)`
+final webLinkPattern = RegExp(r'!?\[([^\[\]]+)\](\([^()\s]+\))');
+final addressPattern = RegExp(r'(?:https?://|www\.)[^\s<>]*[^\s<>.,;:!?)]');
+
 final codeSpanPattern = RegExp(r'(`+)([^`]+)\1(?!`)');
 final _heading = RegExp(r'^ {0,3}#{1,6}[ \t]+');
 final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})');
@@ -104,6 +108,16 @@ List<TextLink> linksIn(String text) => [
         },
       ),
 ];
+
+/// The address that [target] is, when it leads out of the app to a place that
+/// is safe to open.
+Uri? outsideAddress(String target) {
+  final address = Uri.tryParse(
+    target.startsWith('www.') ? 'https://$target' : target,
+  );
+  const safe = {'http', 'https', 'mailto', 'scholion'};
+  return address != null && safe.contains(address.scheme) ? address : null;
+}
 
 /// A [title] as it can stand between the brackets of a link.
 String linkableTitle(String title) =>

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
@@ -10,7 +11,12 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(_fontLicences);
   final own = await getApplicationSupportDirectory();
-  runApp(WritingApp(settings: await Settings.load(own.path)));
+  runApp(
+    WritingApp(
+      settings: await Settings.load(own.path),
+      quotes: p.join(own.path, 'quotes'),
+    ),
+  );
 }
 
 /// The Open Font License requires its text to travel with the fonts.
