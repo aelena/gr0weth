@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # The version Scholion uses. Change both together, then draw the golden images
+  # again, because text rendering can differ between versions.
+  FLUTTER_VERSION: 3.50.4
+
+jobs:
+  check:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test tool
+      - run: flutter analyze
+      - run: flutter test
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-differences
+          path: test/**/failures/
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter test test/writing
+      - name: Measure typing in 50,000 words
+        shell: pwsh
+        run: |
+          flutter build windows --release -t tool/measure_typing.dart
+          $env:GR0WETH_REPORT = "$PWD/typing.json"
+          $app = Start-Process (Get-Item build/windows/x64/runner/Release/gr0weth.exe).FullName -PassThru
+          if (-not $app.WaitForExit(240000)) { $app | Stop-Process; throw "It did not finish" }
+          Get-Content typing.json
+          Add-Content $env:GITHUB_STEP_SUMMARY ("``````json`n" + (Get-Content typing.json -Raw) + "`n``````")
+      - name: Try the spell checker of Windows
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cd tool\spelling && cl /nologo /std:c++17 /EHsc /utf-8 check.cpp ole32.lib && check.exe"
+          if ($LASTEXITCODE -ne 0) { throw "The spell checker did not find the mistake" }
+      - run: flutter build windows --release
+      - name: Add the Visual C++ runtime, which a PC may lack
+        shell: bash
+        run: cp /c/Windows/System32/{msvcp140,vcruntime140,vcruntime140_1}.dll build/windows/x64/runner/Release/
+      - name: Start the app and see that it stays open
+        shell: pwsh
+        run: |
+          $app = Start-Process (Get-Item build/windows/x64/runner/Release/gr0weth.exe).FullName -PassThru
+          Start-Sleep 8
+          if ($app.HasExited) { throw "The app closed with code $($app.ExitCode)" }
+          $app | Stop-Process
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gr0weth-windows
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error
