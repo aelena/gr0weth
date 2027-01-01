@@ -13,6 +13,8 @@ import 'package:gr0weth/features/suggestion.dart';
 import 'package:gr0weth/features/texts_controller.dart';
 import 'package:path/path.dart' as p;
 
+import '../remove_folder.dart';
+
 class InMemory implements Secrets {
   final kept = <String, String>{};
 
@@ -81,7 +83,7 @@ void main() {
     assistant.dispose();
     texts.dispose();
     await server.close(force: true);
-    folder.deleteSync(recursive: true);
+    await removeFolder(folder);
   });
 
   final shapes = <Service, Object Function(String)>{
