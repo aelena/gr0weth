@@ -12,6 +12,7 @@ class WordField extends StatelessWidget {
     this.onChanged,
     this.onSubmitted,
     this.autofocus = false,
+    this.isSecret = false,
   });
 
   final String hint;
@@ -20,6 +21,7 @@ class WordField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final bool autofocus;
+  final bool isSecret;
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +34,9 @@ class WordField extends StatelessWidget {
       controller: controller,
       focusNode: focusNode,
       autofocus: autofocus,
+      obscureText: isSecret,
+      autocorrect: !isSecret,
+      enableSuggestions: !isSecret,
       onChanged: onChanged,
       onSubmitted: onSubmitted,
       // Enter must not take the focus away: see the find line.

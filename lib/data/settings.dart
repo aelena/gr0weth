@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'model_api.dart';
+
 /// What the app remembers between two starts. Nothing secret goes in here.
 class Settings {
   Settings(this._file, this._values);
@@ -28,10 +30,35 @@ class Settings {
     _ => null,
   };
 
-  /// Losing what is remembered must never stop the user from writing.
+  /// The service the user chose for the assistant. Its key is not in here.
+  Place? get place {
+    final service = Service.values.asNameMap()[_string('service')];
+    final model = _string('model');
+    if (service == null || model == null) return null;
+    return (
+      service: service,
+      address: service.hasAddress
+          ? _string('address') ?? service.address
+          : service.address,
+      model: model,
+    );
+  }
+
+  void rememberPlace(Place place) {
+    _values['service'] = place.service.name;
+    _values['address'] = place.address;
+    _values['model'] = place.model;
+    _save();
+  }
+
   void remember({String? folder, String? lastText}) {
     if (folder != null) _values['folder'] = folder;
     if (lastText != null) _values['last_text'] = lastText;
+    _save();
+  }
+
+  /// Losing what is remembered must never stop the user from writing.
+  void _save() {
     try {
       _file.parent.createSync(recursive: true);
       _file.writeAsStringSync(jsonEncode(_values));

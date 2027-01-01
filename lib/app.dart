@@ -9,10 +9,12 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_name.dart';
 import 'data/export.dart';
+import 'data/secrets.dart';
 import 'data/settings.dart';
 import 'data/spelling.dart';
 import 'data/text_folder.dart';
 import 'design/theme.dart';
+import 'features/assistant_controller.dart';
 import 'features/spelling_controller.dart';
 import 'features/texts_controller.dart';
 import 'ui/writing_screen.dart';
@@ -33,6 +35,11 @@ class _WritingAppState extends State<WritingApp> {
     final spelling? => SpellingController(spelling),
     null => null,
   };
+
+  late final _assistant = AssistantController(
+    widget.settings,
+    const SystemSecrets(),
+  );
 
   /// A phone or tablet gives the app a folder of its own instead.
   static final _choosesFolder = switch (defaultTargetPlatform) {
@@ -95,6 +102,7 @@ class _WritingAppState extends State<WritingApp> {
 
   @override
   void dispose() {
+    _assistant.dispose();
     _texts.dispose();
     _spelling?.dispose();
     super.dispose();
@@ -111,6 +119,7 @@ class _WritingAppState extends State<WritingApp> {
     home: WritingScreen(
       texts: _texts,
       spelling: _spelling,
+      assistant: _assistant,
       onChooseFolder: _choosesFolder ? _chooseFolder : null,
       onExport: _choosesFolder ? _export : null,
     ),

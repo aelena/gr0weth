@@ -28,9 +28,9 @@ The three marks, the `marks` list, `[[` links, backlinks, clean Markdown export.
 Providers, `correct`, `edit`, `parallels`, `deepen`, the margin, kept notes.
 
 - [ ] Works with one cloud provider and with Ollama
-- [ ] Nothing changes the text unless the user presses `apply`
-- [ ] No key appears in files or logs
-- [ ] Each request shows what was sent
+- [x] Nothing changes the text unless the user presses `apply`
+- [x] No key appears in files or logs
+- [x] Each request shows what was sent
 
 ## M4. Quotes from Scholion
 Import of highlights, `quotes`, and inserting a quote with its reference.

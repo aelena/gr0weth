@@ -14,15 +14,16 @@ class SampleText {
 List<SampleText> sampleTexts() => const [
   SampleText('Leer sin veredicto', _first, [
     Suggestion(
-      'quotes',
-      'Bacon pide lo mismo que tu primer párrafo, con otro verbo: sopesar.',
-      quote: 'Read not to contradict and confute; but to weigh and consider.',
-      place: 'Bacon, The Essays, 204',
+      'correct',
+      'El inciso va entre comas.',
+      passage: 'y solo entonces mira',
+      correction: 'y, solo entonces, mira',
     ),
     Suggestion(
       'edit',
       'El segundo párrafo pasa de la lectura al margen sin decir por qué. '
           'Falta el paso intermedio.',
+      passage: 'El margen es el lugar para practicarla.',
     ),
     Suggestion(
       'deepen',
@@ -33,7 +34,7 @@ List<SampleText> sampleTexts() => const [
       'parallels',
       'Montaigne escribía en los márgenes de sus libros un juicio general al '
           'acabarlos. Haría de contrapunto.',
-      place: 'unverified',
+      place: 'unverified: Montaigne, Essais',
     ),
   ]),
   SampleText('La atención es una elección', _second),

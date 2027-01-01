@@ -3,10 +3,13 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gr0weth/data/model_api.dart';
+import 'package:gr0weth/data/secrets.dart';
 import 'package:gr0weth/data/settings.dart';
 import 'package:gr0weth/data/spelling.dart';
 import 'package:gr0weth/data/text_folder.dart';
 import 'package:gr0weth/design/theme.dart';
+import 'package:gr0weth/features/assistant_controller.dart';
 import 'package:gr0weth/features/spelling_controller.dart';
 import 'package:gr0weth/features/texts_controller.dart';
 import 'package:gr0weth/ui/writing_screen.dart';
@@ -38,6 +41,16 @@ class FewWords implements Spelling {
 
   @override
   Future<void> add(String language, String word) async {}
+}
+
+class NoSecrets implements Secrets {
+  const NoSecrets();
+
+  @override
+  Future<String?> read(String name) async => null;
+
+  @override
+  Future<void> write(String name, String? value) async {}
 }
 
 void main() {
@@ -76,6 +89,22 @@ void main() {
     texts.choose(
       texts.found.map((f) => f.entry).firstWhere((e) => e.title == first.title),
     );
+    final assistant = AssistantController(
+      await t.runAsync(() => Settings.load(folder.parent.path)) ??
+          Settings(File(''), {}),
+      const NoSecrets(),
+    );
+    addTearDown(assistant.dispose);
+    if (suggests) {
+      await t.runAsync(
+        () => assistant.choose((
+          service: Service.anthropic,
+          address: Service.anthropic.address,
+          model: Service.anthropic.model,
+        )),
+      );
+      assistant.show(texts.open!, first.suggestions);
+    }
     await t.pumpWidget(
       MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -83,7 +112,7 @@ void main() {
         home: WritingScreen(
           texts: texts,
           spelling: spelling,
-          suggestions: suggests ? first.suggestions : const [],
+          assistant: assistant,
           onChooseFolder: () async {},
           onExport: ({required isWhole}) async {},
           blinks: false,
@@ -92,6 +121,10 @@ void main() {
     );
     await t.pump(const Duration(seconds: 1));
     await t.pumpAndSettle();
+    if (suggests) {
+      await t.tap(find.text('ask'));
+      await t.pumpAndSettle();
+    }
   }
 
   Future<void> picture(WidgetTester t, String name) => expectLater(
@@ -229,5 +262,27 @@ void main() {
     expect(texts.open!.title, 'Elogio del margen');
     expect(find.text('linked from'), findsOneWidget);
     await picture(t, 'linked_from_wide_light');
+  });
+
+  testWidgets('choosing who reads along', (t) async {
+    await show(t, wide);
+    await t.tap(find.text('ask'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('OpenAI or compatible'));
+    await t.pumpAndSettle();
+    await picture(t, 'provider_wide_light');
+  });
+
+  testWidgets('apply changes those letters and nothing else', (t) async {
+    await show(t, wide, suggests: true);
+    final before = texts.open!.content;
+    await t.tap(find.text('apply'));
+    await t.pumpAndSettle();
+    expect(
+      texts.open!.content,
+      before.replaceFirst('y solo entonces', 'y, solo entonces,'),
+    );
+    expect(find.text('apply'), findsNothing);
+    await t.pump(const Duration(seconds: 6));
   });
 }
