@@ -416,6 +416,23 @@ void main() {
     expect(shelvesOf(['E/a', 'E/b']), isEmpty);
   });
 
+  test('a link leads to the place, and stays whole in Markdown', () {
+    expect(
+      '${linkTo('bk_x', page: 12, text: 'Uno.')}',
+      'scholion://open?book=bk_x&page=12',
+    );
+    final link = linkTo(
+      'bk_x',
+      page: null,
+      text: '«¿Qué (acaso) & cómo?» dijo uno de los dos aquel día. Y más.',
+    );
+    expect('$link', isNot(contains(RegExp('[()]'))));
+    expect(
+      link.queryParameters['find'],
+      '«¿Qué (acaso) & cómo?» dijo uno de los',
+    );
+  });
+
   test('a book has the name that Scholion gives it', () {
     // The hash of no bytes, in base32 by any other tool.
     final hash = [

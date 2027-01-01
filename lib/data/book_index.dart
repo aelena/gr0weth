@@ -26,6 +26,26 @@ String bookIdOf(List<int> hash) {
   ].join();
 }
 
+/// Opens [book] in Scholion: a PDF at [page], and an e-book, whose pages depend
+/// on the window, where the first words of [text] are.
+Uri linkTo(String book, {required int? page, required String text}) {
+  const most = 8;
+  final words = sentencesIn(text.split('\n').first).first
+      .split(' ')
+      .take(most)
+      .join(' ');
+  final place = page == null
+      ? words.length > 200
+            ? ''
+            : '&find=${Uri.encodeComponent(words)}'
+      : '&page=$page';
+  return Uri.parse(
+    'scholion://open?book=$book'
+    // They would end the link in Markdown.
+    '${place.replaceAll('(', '%28').replaceAll(')', '%29')}',
+  );
+}
+
 /// What the index holds.
 typedef BookCount = ({
   int books,
@@ -646,7 +666,7 @@ class BookIndex implements PassageSource {
       ..sort((a, b) => weights[b]!.compareTo(weights[a]!));
 
     final one = db.prepare(
-      'SELECT p.book, p.place, p.text, b.title, b.authors FROM passages p '
+      'SELECT p.book, p.place, p.page, p.text, b.title, b.authors FROM passages p '
       'JOIN books b ON b.id = p.book WHERE p.id = ?',
     );
     final perBook = <String, int>{};
@@ -658,10 +678,11 @@ class BookIndex implements PassageSource {
         final book = row['book'] as String;
         perBook[book] = (perBook[book] ?? 0) + 1;
         if (perBook[book]! > _perBook) continue;
+        final text = nearestPart(row['text'] as String, terms);
         found.add((
           passage: Passage(
             id: '$book/$id',
-            text: nearestPart(row['text'] as String, terms),
+            text: text,
             title: row['title'] as String,
             authors: [
               ...(row['authors'] as String)
@@ -669,7 +690,7 @@ class BookIndex implements PassageSource {
                   .where((name) => name.isNotEmpty),
             ],
             place: row['place'] as String,
-            link: Uri.parse('scholion://open?book=$book'),
+            link: linkTo(book, page: row['page'] as int?, text: text),
           ),
           isNear: true,
         ));
