@@ -8,6 +8,8 @@ import 'package:gr0weth/data/text_folder.dart';
 import 'package:gr0weth/features/texts_controller.dart';
 import 'package:path/path.dart' as p;
 
+import '../remove_folder.dart';
+
 void main() {
   late Directory folder;
   late TextsController texts;
@@ -23,7 +25,7 @@ void main() {
   }
 
   setUp(() => folder = Directory.systemTemp.createTempSync('gr0weth'));
-  tearDown(() => folder.deleteSync(recursive: true));
+  tearDown(() => removeFolder(folder));
 
   test('opening and closing changes no byte, whatever the line ends', () async {
     const contents = ['# A\r\nb\r\n', '\uFEFFb\n', 'c\n\n\n', '', 'd\r\ne\nf'];
