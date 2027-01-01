@@ -15,15 +15,18 @@ abstract interface class Spelling {
   Future<void> add(String language, String word);
 
   /// The one of this system, or null where the app has none yet.
-  static Spelling? ofSystem() =>
-      defaultTargetPlatform == TargetPlatform.windows && !kIsWeb
-      ? const _WindowsSpelling()
-      : null;
+  static Spelling? ofSystem() => switch (defaultTargetPlatform) {
+    TargetPlatform.windows ||
+    TargetPlatform.macOS ||
+    TargetPlatform.iOS => const _SystemSpelling(),
+    _ => null,
+  };
 }
 
-/// The other side is windows/runner/spelling.cpp.
-class _WindowsSpelling implements Spelling {
-  const _WindowsSpelling();
+/// The other side is windows/runner/spelling.cpp, and the class `Spelling` in
+/// macos/Runner/MainFlutterWindow.swift and ios/Runner/AppDelegate.swift.
+class _SystemSpelling implements Spelling {
+  const _SystemSpelling();
 
   static const _channel = MethodChannel('gr0weth/spelling');
 

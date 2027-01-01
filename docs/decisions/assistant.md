@@ -20,4 +20,4 @@
 - Claude Opus 5.6 needs an account that lets Anthropic keep data for 30 days. With zero data retention, choose `claude-opus-5-5`.
 - When an Anthropic model declines a harmless text by mistake, Anthropic lets another of its models answer (`fallbacks`). The note kept names the model that answered.
 - Gemini is asked through `generateContent`, which Google now calls legacy but still documents.
-- On macOS the secure storage needs a signed app, which comes with M5.
+- On macOS the key is in the login keychain.
