@@ -47,7 +47,7 @@ class BooksPart extends StatelessWidget {
             ),
           if (books.trouble case final trouble?)
             Text(trouble, style: AppType.body.copyWith(color: colors.accent)),
-          if (books.isReading && !books.isUnderstanding)
+          if (books.work == BookWork.reading)
             Text(
               step == null
                   ? 'Looking for new books…'
@@ -57,9 +57,9 @@ class BooksPart extends StatelessWidget {
           Wrap(
             spacing: Space.m,
             children: [
-              if (books.isReading && !books.isUnderstanding)
+              if (books.work == BookWork.reading)
                 WordButton('stop', onPressed: books.stop)
-              else if (!books.isReading) ...[
+              else if (books.work == null) ...[
                 WordButton(
                   folder == null ? 'choose folder' : 'change folder',
                   onPressed: onChoose,
@@ -101,6 +101,7 @@ class BooksPart extends StatelessWidget {
               '${_many(count.troubles.length, 'file')} without words to find',
               style: body,
             ),
+            ..._scans(hint),
             for (final (:path, :trouble) in count.troubles) ...[
               const SizedBox(height: Space.s),
               Text(path, style: AppType.mono.copyWith(color: colors.inkSoft)),
@@ -112,13 +113,31 @@ class BooksPart extends StatelessWidget {
     },
   );
 
+  List<Widget> _scans(TextStyle hint) => [
+    if (books.work == BookWork.scans) ...[
+      if (books.step case final step?)
+        Text(
+          'Reading scan ${step.done + 1} of ${step.all}: ${step.name}',
+          style: hint,
+        ),
+      WordButton('stop', onPressed: books.stop),
+    ] else if (books.work == null && books.hasScans) ...[
+      Text(
+        'This computer can make out the words of the scanned ones by itself. '
+        'It takes a while, and you can stop and go on.',
+        style: hint,
+      ),
+      WordButton('read the scans', onPressed: books.readScans),
+    ],
+  ];
+
   List<Widget> _meaning(
     BookCount count,
     TextStyle hint,
     TextStyle body,
     AppColors colors,
   ) {
-    final understood = books.isUnderstanding
+    final understood = books.work == BookWork.meaning
         ? books.step?.done ?? count.understood
         : count.understood;
     final isAll = understood >= count.passages;
@@ -134,7 +153,7 @@ class BooksPart extends StatelessWidget {
                   'of ${_digits(count.passages)}',
         style: body,
       ),
-      if (understood == 0 && !books.isUnderstanding)
+      if (understood == 0 && books.work != BookWork.meaning)
         Text(
           'By meaning, a text finds what says the same in other words or '
           'another language. It needs Ollama on this computer, and the first '
@@ -153,9 +172,9 @@ class BooksPart extends StatelessWidget {
           MeaningTrouble.failed =>
             'Ollama did not manage. What is done so far is kept.',
         }, style: AppType.body.copyWith(color: colors.accent)),
-      if (books.isUnderstanding)
+      if (books.work == BookWork.meaning)
         WordButton('stop', onPressed: books.stop)
-      else if (!books.isReading && books.fetched == null)
+      else if (books.work == null && books.fetched == null)
         if (books.meaningTrouble == MeaningTrouble.noModel)
           WordButton(
             'get it, ${Meaning.modelSize}',

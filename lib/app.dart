@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_name.dart';
 import 'data/book_index.dart';
 import 'data/export.dart';
+import 'data/page_reader.dart';
 import 'data/passages.dart';
 import 'data/secrets.dart';
 import 'data/settings.dart';
@@ -61,7 +62,10 @@ class _WritingAppState extends State<WritingApp> {
 
   /// A phone or tablet has no folder of books to read.
   late final _books = _choosesFolder
-      ? BooksController(widget.settings, BookIndex(widget.bookIndex))
+      ? BooksController(
+          widget.settings,
+          BookIndex(widget.bookIndex, reader: PageReader.ofSystem()),
+        )
       : null;
 
   /// A phone or tablet gives the app a folder of its own instead.

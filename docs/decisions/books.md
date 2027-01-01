@@ -34,6 +34,15 @@
 - **The folders are the categories.** `books` lists the first ones that divide the library, and a folder around all the others is passed over. None chosen means all. The choice is kept, and the line above the answers names it.
 - **Highlights from Scholion are not filtered,** since their exports do not say which folder a book is in.
 
+## Stage 4: scanned PDFs
+
+- **The text recognition of the system** reads them: `Windows.Media.Ocr` and Apple's Vision. Nothing is downloaded, nothing leaves the computer, and it is no new dependency. Linux, Android and iPad have none here.
+- **It begins when the user says so** (`read the scans`), goes on at the next start, and keeps each page, so that `stop` loses one page at most.
+- **Windows reads the languages that the user has installed** with text recognition. Spanish reads English letters too, though less well. Without any, the app says what to add.
+- **A quote from a scan says so** in its reference (`from a scan`), because a letter can be wrong. It should be compared with the page before it is published.
+- **The function is called straight from Dart**, in the isolate that reads the books, so a page never passes through the interface.
+- **A new version of the index starts again,** also with the scans. Before the first release, later changes should keep what took hours.
+
 ## Later stages
 
-- **Scanned PDFs** need their text recognised. Windows and macOS can both do it themselves.
+- **Opening a book at the place** needs a new kind of link in Scholion.

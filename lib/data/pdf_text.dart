@@ -1,62 +1,157 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:pdfium_flutter/pdfium_flutter.dart';
 
 import 'book_text.dart';
+import 'page_reader.dart';
 
-/// PDFium allows one caller at a time, so only the reading of the books, which
-/// does one after another, may use this.
-BookText readPdf(Uint8List bytes, String fallback) => using((arena) {
-  final pdf = getPdfium()..FPDF_InitLibrary();
-  // From memory, so that no name of a file can be a problem.
-  final data = arena<Uint8>(bytes.length);
-  data.asTypedList(bytes.length).setAll(0, bytes);
-  final document = pdf.FPDF_LoadMemDocument64(
-    data.cast(),
-    bytes.length,
-    nullptr,
-  );
-  if (document == nullptr) {
-    throw BookException(
-      pdf.FPDF_GetLastError() == FPDF_ERR_PASSWORD
-          ? BookTrouble.protected
-          : BookTrouble.damaged,
+/// A PDF that is open. PDFium allows one caller at a time, so only the reading
+/// of the books, which does one after another, may use this.
+class PdfFile {
+  PdfFile._(this._pdf, this._document, this._data);
+
+  factory PdfFile.open(Uint8List bytes) {
+    final pdf = getPdfium()..FPDF_InitLibrary();
+    // From memory, so that no name of a file can be a problem.
+    final data = malloc<Uint8>(bytes.length);
+    data.asTypedList(bytes.length).setAll(0, bytes);
+    final document = pdf.FPDF_LoadMemDocument64(
+      data.cast(),
+      bytes.length,
+      nullptr,
     );
-  }
-  try {
-    String read(int Function(Pointer<Void> buffer, int length) get) {
-      final length = get(nullptr, 0);
-      if (length <= 2) return '';
-      final buffer = arena<Uint8>(length + 2);
-      get(buffer.cast(), length);
-      return buffer.cast<Utf16>().toDartString(length: length ~/ 2 - 1);
-    }
-
-    String about(String name) => oneLine(
-      read(
-        (buffer, length) => pdf.FPDF_GetMetaText(
-          document,
-          name.toNativeUtf8(allocator: arena).cast(),
-          buffer,
-          length,
-        ),
-      ),
-    );
-
-    final pages = <List<String>>[];
-    final labels = <String>[];
-    for (var i = 0; i < pdf.FPDF_GetPageCount(document); i++) {
-      pages.add(const LineSplitter().convert(_pageText(pdf, document, i)));
-      labels.add(
-        read(
-          (buffer, length) =>
-              pdf.FPDF_GetPageLabel(document, i, buffer, length),
-        ).trim(),
+    if (document == nullptr) {
+      final isLocked = pdf.FPDF_GetLastError() == FPDF_ERR_PASSWORD;
+      malloc.free(data);
+      throw BookException(
+        isLocked ? BookTrouble.protected : BookTrouble.damaged,
       );
     }
+    return PdfFile._(pdf, document, data);
+  }
+
+  final PDFium _pdf;
+  final FPDF_DOCUMENT _document;
+  final Pointer<Uint8> _data;
+
+  void close() {
+    _pdf.FPDF_CloseDocument(_document);
+    malloc.free(_data);
+  }
+
+  late final int length = _pdf.FPDF_GetPageCount(_document);
+
+  /// The numbers printed on the pages, empty where the file has none.
+  List<String> get labels => [
+    for (var i = 0; i < length; i++)
+      _read(
+        (buffer, room) => _pdf.FPDF_GetPageLabel(_document, i, buffer, room),
+      ).trim(),
+  ];
+
+  String? get title {
+    final title = _about('Title');
+    return _isTitle(title) ? title : null;
+  }
+
+  List<String> get authors {
+    final author = _about('Author');
+    return [if (author.isNotEmpty) author];
+  }
+
+  String _about(String name) => using(
+    (arena) => oneLine(
+      _read(
+        (buffer, room) => _pdf.FPDF_GetMetaText(
+          _document,
+          name.toNativeUtf8(allocator: arena).cast(),
+          buffer,
+          room,
+        ),
+      ),
+    ),
+  );
+
+  static String _read(int Function(Pointer<Void> buffer, int room) get) =>
+      using((arena) {
+        final length = get(nullptr, 0);
+        if (length <= 2) return '';
+        final buffer = arena<Uint8>(length + 2);
+        get(buffer.cast(), length);
+        return buffer.cast<Utf16>().toDartString(length: length ~/ 2 - 1);
+      });
+
+  /// The lines of text on a page.
+  List<String> linesOf(int index) {
+    final page = _pdf.FPDF_LoadPage(_document, index);
+    if (page == nullptr) return const [];
+    final text = _pdf.FPDFText_LoadPage(page);
+    try {
+      final count = text == nullptr ? 0 : _pdf.FPDFText_CountChars(text);
+      if (count <= 0) return const [];
+      return using((arena) {
+        final buffer = arena<Uint16>(count * 2 + 2);
+        final written = _pdf.FPDFText_GetText(text, 0, count, buffer.cast());
+        if (written <= 1) return const [];
+        return const LineSplitter().convert(
+          String.fromCharCodes(buffer.asTypedList(written - 1)),
+        );
+      });
+    } finally {
+      if (text != nullptr) _pdf.FPDFText_ClosePage(text);
+      _pdf.FPDF_ClosePage(page);
+    }
+  }
+
+  /// A page as a picture, large enough to read small print in.
+  PagePicture? pictureOf(int index) {
+    // Older versions of Windows read no picture that is longer than 2600.
+    const longest = 2500;
+    final page = _pdf.FPDF_LoadPage(_document, index);
+    if (page == nullptr) return null;
+    try {
+      final (wide, high) = (
+        _pdf.FPDF_GetPageWidthF(page),
+        _pdf.FPDF_GetPageHeightF(page),
+      );
+      if (wide <= 0 || high <= 0) return null;
+      final scale = longest / math.max(wide, high);
+      final width = math.max(1, (wide * scale).round());
+      final height = math.max(1, (high * scale).round());
+      return using((arena) {
+        final grey = arena<Uint8>(width * height);
+        final bitmap = _pdf.FPDFBitmap_CreateEx(
+          width,
+          height,
+          FPDFBitmap_Gray,
+          grey.cast(),
+          width,
+        );
+        if (bitmap == nullptr) return null;
+        grey.asTypedList(width * height).fillRange(0, width * height, 255);
+        _pdf
+          ..FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, 0)
+          ..FPDFBitmap_Destroy(bitmap);
+        return (
+          grey: Uint8List.fromList(grey.asTypedList(width * height)),
+          width: width,
+          height: height,
+        );
+      });
+    } finally {
+      _pdf.FPDF_ClosePage(page);
+    }
+  }
+}
+
+BookText readPdf(Uint8List bytes, String fallback) {
+  final pdf = PdfFile.open(bytes);
+  try {
+    final pages = [for (var i = 0; i < pdf.length; i++) pdf.linesOf(i)];
     final withWords = pages
         .where((lines) => lines.fold(0, (sum, line) => sum + line.length) > 50)
         .length;
@@ -64,34 +159,13 @@ BookText readPdf(Uint8List bytes, String fallback) => using((arena) {
     if (withWords == 0 || pages.length >= 10 && withWords * 10 < pages.length) {
       throw const BookException(BookTrouble.noText);
     }
-    final title = about('Title');
-    final author = about('Author');
     return BookText(
-      title: _isTitle(title) ? title : fallback,
-      authors: [if (author.isNotEmpty) author],
-      paragraphs: pdfParagraphs(pages, labels),
+      title: pdf.title ?? fallback,
+      authors: pdf.authors,
+      paragraphs: pdfParagraphs(pages, pdf.labels),
     );
   } finally {
-    pdf.FPDF_CloseDocument(document);
-  }
-});
-
-String _pageText(PDFium pdf, FPDF_DOCUMENT document, int index) {
-  final page = pdf.FPDF_LoadPage(document, index);
-  if (page == nullptr) return '';
-  final text = pdf.FPDFText_LoadPage(page);
-  try {
-    final count = text == nullptr ? 0 : pdf.FPDFText_CountChars(text);
-    if (count <= 0) return '';
-    return using((arena) {
-      final buffer = arena<Uint16>(count * 2 + 2);
-      final written = pdf.FPDFText_GetText(text, 0, count, buffer.cast());
-      if (written <= 1) return '';
-      return String.fromCharCodes(buffer.asTypedList(written - 1));
-    });
-  } finally {
-    if (text != nullptr) pdf.FPDFText_ClosePage(text);
-    pdf.FPDF_ClosePage(page);
+    pdf.close();
   }
 }
 
