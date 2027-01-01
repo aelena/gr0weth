@@ -258,6 +258,12 @@ abstract final class WritingMetrics {
   /// A list of words over the text, such as the one on a right click.
   static const double menu = 200;
   static const double findWidth = 260;
+
+  /// How many titles are offered for a link.
+  static const int offered = 7;
+
+  /// Room kept for the texts that link here, below a short text.
+  static const double linksHere = 200;
 }
 
 abstract final class Motion {

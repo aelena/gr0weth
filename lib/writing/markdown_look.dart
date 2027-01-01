@@ -1,9 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import 'marks.dart';
 import 'writing_controller.dart';
 
 typedef _Part = ({int from, int to, TextStyle style});
+
+/// How the words in a mark look, in the text and in lists.
+TextStyle markStyle(AppColors colors, MarkKind kind) => switch (kind) {
+  MarkKind.revise => TextStyle(backgroundColor: colors.ochre),
+  MarkKind.check => TextStyle(backgroundColor: colors.rose),
+  MarkKind.note => TextStyle(
+    backgroundColor: colors.slate,
+    fontStyle: FontStyle.italic,
+  ),
+};
 
 /// Shows a line of Markdown as it will read. Its signs are only seen while the
 /// caret is in the line. From Scholion, with the working marks added.
@@ -34,29 +45,11 @@ class MarkdownLook {
   static final _heading = RegExp(r'^ {0,3}(#{1,6})[ \t]+');
   static final _quote = RegExp(r'^ {0,3}(?:>[ \t]?)+');
   static final _entry = RegExp(r'^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+');
-  static final _codeSpan = RegExp(r'(`+)([^`]+)\1(?!`)');
-  static final _textLink = RegExp(r'\[\[([^\[\]|\n]+)(?:\|([^\[\]|\n]*))?\]\]');
   static final _webLink = RegExp(r'!?\[([^\[\]]+)\](\([^()\s]+\))');
   static final _address = RegExp(r'(?:https?://|www\.)[^\s<>]*[^\s<>.,;:!?)]');
 
-  /// A working mark touches what it encloses on both sides, and does not begin
-  /// inside a word. So neither `## Title` nor `¿¿cómo??` is one.
-  static RegExp _working(String sign) {
-    final one = RegExp.escape(sign[0]);
-    final both = RegExp.escape(sign);
-    return RegExp(
-      '(?<![\\p{L}\\p{N}\\\\$one])($both)(?=[^\\s$one])(.+?)(?<=\\S)$both(?!$one)',
-      unicode: true,
-    );
-  }
-
   late final _marks = [
-    (_working('##'), TextStyle(backgroundColor: colors.ochre)),
-    (_working('??'), TextStyle(backgroundColor: colors.rose)),
-    (
-      _working('%%'),
-      TextStyle(backgroundColor: colors.slate, fontStyle: FontStyle.italic),
-    ),
+    for (final kind in MarkKind.values) (kind.pattern, markStyle(colors, kind)),
   ];
 
   /// Most signs first, so that `**` is never taken for two `*`.
@@ -117,7 +110,7 @@ class MarkdownLook {
       take(0, entry.end);
     }
 
-    for (final match in _codeSpan.allMatches(rest.join())) {
+    for (final match in codeSpanPattern.allMatches(rest.join())) {
       final length = match[1]!.length;
       parts.add((from: match.start, to: match.end, style: _code));
       hide(match.start, match.start + length);
@@ -140,7 +133,7 @@ class MarkdownLook {
     for (final (pattern, style) in _marks) {
       around(pattern, style);
     }
-    for (final link in _textLink.allMatches(rest.join())) {
+    for (final link in textLinkPattern.allMatches(rest.join())) {
       parts.add((from: link.start + 2, to: link.end - 2, style: _link));
       hide(link.start, link.start + 2);
       // Other words stand for the title in front of them.

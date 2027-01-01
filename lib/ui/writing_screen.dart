@@ -8,12 +8,16 @@ import '../design/tokens.dart';
 import '../features/spelling_controller.dart';
 import '../features/suggestion.dart';
 import '../features/texts_controller.dart';
+import '../writing/marks.dart';
 import '../writing/writing_area.dart';
 import '../writing/writing_controller.dart';
 import 'find_line.dart';
+import 'linked_from.dart';
+import 'marks_margin.dart';
 import 'suggestion_margin.dart';
 import 'texts_list.dart';
 import 'word_button.dart';
+import 'word_menu.dart';
 
 /// The texts on the left, writing in the middle, the assistant on the right.
 /// Only the writing stays while the user types.
@@ -24,6 +28,7 @@ class WritingScreen extends StatefulWidget {
     this.spelling,
     this.suggestions = const [],
     this.onChooseFolder,
+    this.onExport,
     this.blinks = true,
   });
 
@@ -35,6 +40,9 @@ class WritingScreen extends StatefulWidget {
 
   /// Null where the system has no folders to choose from.
   final Future<void> Function()? onChooseFolder;
+
+  /// Asks for a place and writes there, the open text or all of them.
+  final Future<void> Function({required bool isWhole})? onExport;
   final bool blinks;
 
   @override
@@ -50,6 +58,9 @@ class _WritingScreenState extends State<WritingScreen> {
 
   var _showsTexts = true;
   var _showsMargin = true;
+
+  /// The marks take the place of the suggestions.
+  var _showsMarks = false;
 
   /// In a narrow window the list takes the place of the text.
   var _showsListOnly = false;
@@ -70,9 +81,9 @@ class _WritingScreenState extends State<WritingScreen> {
     super.initState();
     _life = AppLifecycleListener(
       onResume: _texts.look,
-      onInactive: _texts.flush,
+      onInactive: _texts.settle,
       onExitRequested: () async {
-        await _texts.flush();
+        await _texts.settle();
         return AppExitResponse.exit;
       },
     );
@@ -123,6 +134,34 @@ class _WritingScreenState extends State<WritingScreen> {
       _findsFirst = words;
     });
     _focus.requestFocus();
+  }
+
+  void _toMark(TextEntry entry, Mark mark, {required bool isNarrow}) {
+    _texts.choose(entry);
+    if (isNarrow) setState(() => _showsMarks = false);
+    final sign = mark.kind.sign.length;
+    entry.writing!.select(
+      TextSelection(
+        baseOffset: mark.start + sign,
+        extentOffset: mark.end - sign,
+      ),
+    );
+    _focus.requestFocus();
+  }
+
+  final _exportPlace = GlobalKey();
+
+  Future<void> _export() async {
+    final box = _exportPlace.currentContext!.findRenderObject()! as RenderBox;
+    final export = widget.onExport!;
+    await showWordMenu(
+      context,
+      box.localToGlobal(box.size.bottomLeft(Offset.zero)),
+      [
+        (word: 'this text', isQuoted: false, act: () => export(isWhole: false)),
+        (word: 'all texts', isQuoted: false, act: () => export(isWhole: true)),
+      ],
+    );
   }
 
   void _new() {
@@ -220,9 +259,12 @@ class _WritingScreenState extends State<WritingScreen> {
     final isMedium = width >= WritingMetrics.mediumFrom;
     final hasMargin = widget.suggestions.isNotEmpty;
     // In a narrow window one side takes the place of the other.
-    final showsMargin = _showsMargin && isMedium && hasMargin;
+    final showsMarks = _showsMarks && _text != null;
+    final showsMargin =
+        showsMarks && isMedium || _showsMargin && isMedium && hasMargin;
     final showsTexts = _showsTexts && (isWide || (isMedium && !showsMargin));
     final showsListOnly = !isMedium && (_showsListOnly || _text == null);
+    final showsMarksOnly = !isMedium && showsMarks && !showsListOnly;
     return Column(
       children: [
         _Quiet(
@@ -246,10 +288,24 @@ class _WritingScreenState extends State<WritingScreen> {
                       return;
                     }
                     _showsTexts = !showsTexts;
-                    if (!isWide && _showsTexts) _showsMargin = false;
+                    if (!isWide && _showsTexts) {
+                      _showsMargin = false;
+                      _showsMarks = false;
+                    }
                   }),
                 ),
                 const Spacer(),
+                if (_text != null && !showsListOnly && widget.onExport != null)
+                  WordButton('export', key: _exportPlace, onPressed: _export),
+                const SizedBox(width: Space.l),
+                if (_text != null && !showsListOnly)
+                  WordButton(
+                    'marks',
+                    isOn: showsMarks,
+                    label: 'Show the marks',
+                    onPressed: () => setState(() => _showsMarks = !showsMarks),
+                  ),
+                const SizedBox(width: Space.l),
                 if (_text != null && !showsListOnly)
                   WordButton(
                     'find',
@@ -261,10 +317,12 @@ class _WritingScreenState extends State<WritingScreen> {
                   const SizedBox(width: Space.l),
                   WordButton(
                     'margin',
-                    isOn: showsMargin,
+                    isOn: showsMargin && !showsMarks,
                     label: 'Show the suggestions',
-                    onPressed: () =>
-                        setState(() => _showsMargin = !showsMargin),
+                    onPressed: () => setState(() {
+                      _showsMargin = showsMarks || !showsMargin;
+                      _showsMarks = false;
+                    }),
                   ),
                 ],
               ],
@@ -290,7 +348,8 @@ class _WritingScreenState extends State<WritingScreen> {
                       ? _Quiet(isQuiet: _isQuiet, child: _list())
                       : null,
                 ),
-              if (!showsListOnly)
+              if (showsMarksOnly) Expanded(child: _marks(isNarrow: true)),
+              if (!showsListOnly && !showsMarksOnly)
                 Expanded(
                   child: Column(
                     children: [
@@ -312,9 +371,11 @@ class _WritingScreenState extends State<WritingScreen> {
                   child: showsMargin
                       ? _Quiet(
                           isQuiet: _isQuiet,
-                          child: SuggestionMargin(
-                            suggestions: widget.suggestions,
-                          ),
+                          child: showsMarks
+                              ? _marks(isNarrow: false)
+                              : SuggestionMargin(
+                                  suggestions: widget.suggestions,
+                                ),
                         )
                       : null,
                 ),
@@ -355,6 +416,11 @@ class _WritingScreenState extends State<WritingScreen> {
     onChooseFolder: widget.onChooseFolder,
   );
 
+  Widget _marks({required bool isNarrow}) => MarksMargin(
+    texts: _texts,
+    onChosen: (entry, mark) => _toMark(entry, mark, isNarrow: isNarrow),
+  );
+
   Widget _foot() {
     final text = _text;
     if (text == null) return const SizedBox.shrink();
@@ -381,6 +447,8 @@ class _WritingScreenState extends State<WritingScreen> {
       if (text == null) return const SizedBox.shrink();
       // The sides belong to the text, so that the wheel scrolls it there too.
       final free = (constraints.maxWidth - WritingMetrics.column) / 2;
+      final around = free < side ? side : free;
+      final linkedFrom = _texts.linkedFrom(_texts.open!);
       return WritingArea(
         controller: text,
         focusNode: _focus,
@@ -388,12 +456,12 @@ class _WritingScreenState extends State<WritingScreen> {
         label: _texts.open!.title,
         blinks: widget.blinks,
         spelling: widget.spelling,
-        padding: EdgeInsets.fromLTRB(
-          free < side ? side : free,
-          Space.xl,
-          free < side ? side : free,
-          Space.xxl,
-        ),
+        titlesFor: _texts.titlesFor,
+        onFollow: _texts.follow,
+        below: linkedFrom.isEmpty
+            ? null
+            : LinkedFrom(found: linkedFrom, onChosen: _choose, side: around),
+        padding: EdgeInsets.fromLTRB(around, Space.xl, around, Space.xxl),
       );
     },
   );

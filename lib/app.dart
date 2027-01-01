@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -7,12 +8,15 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_name.dart';
+import 'data/export.dart';
 import 'data/settings.dart';
 import 'data/spelling.dart';
+import 'data/text_folder.dart';
 import 'design/theme.dart';
 import 'features/spelling_controller.dart';
 import 'features/texts_controller.dart';
 import 'ui/writing_screen.dart';
+import 'writing/marks.dart';
 
 class WritingApp extends StatefulWidget {
   const WritingApp({super.key, required this.settings});
@@ -57,6 +61,38 @@ class _WritingAppState extends State<WritingApp> {
     if (folder != null) await _texts.openFolder(folder.toFilePath());
   }
 
+  /// Asks where to, and writes clean Markdown there.
+  Future<void> _export({required bool isWhole}) async {
+    final waiting = _texts.open!.marks.where((m) => m.kind == MarkKind.check);
+    final all = _texts.marks.where((one) => one.$2.kind == MarkKind.check);
+    final unchecked = isWhole ? all.length : waiting.length;
+    final warning = unchecked == 0
+        ? ''
+        : ' $unchecked ${unchecked == 1 ? 'thing is' : 'things are'} '
+              'still marked to check.';
+    try {
+      if (isWhole) {
+        final parent = await FilePicker.pickDirectory();
+        if (parent == null) return;
+        final day = DateTime.now().toIso8601String().substring(0, 10);
+        final folder = await writeToNewFolder(
+          parent.toFilePath(),
+          '$appName $day',
+          _texts.exportAll(),
+        );
+        _texts.say('Exported to ${folder.path}.$warning');
+        return;
+      }
+      final place = await FilePicker.saveFile(
+        fileName: '${fileNameFor(_texts.open!.title)}.md',
+        bytes: utf8.encode(_texts.exportOpen()),
+      );
+      if (place != null) _texts.say('Exported.$warning');
+    } on FileSystemException catch (error) {
+      _texts.say('Not exported: ${error.osError?.message ?? error.message}');
+    }
+  }
+
   @override
   void dispose() {
     _texts.dispose();
@@ -76,6 +112,7 @@ class _WritingAppState extends State<WritingApp> {
       texts: _texts,
       spelling: _spelling,
       onChooseFolder: _choosesFolder ? _chooseFolder : null,
+      onExport: _choosesFolder ? _export : null,
     ),
   );
 }

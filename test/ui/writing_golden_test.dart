@@ -10,6 +10,7 @@ import 'package:gr0weth/design/theme.dart';
 import 'package:gr0weth/features/spelling_controller.dart';
 import 'package:gr0weth/features/texts_controller.dart';
 import 'package:gr0weth/ui/writing_screen.dart';
+import 'package:gr0weth/writing/writing_area.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -84,6 +85,7 @@ void main() {
           spelling: spelling,
           suggestions: suggests ? first.suggestions : const [],
           onChooseFolder: () async {},
+          onExport: ({required isWhole}) async {},
           blinks: false,
         ),
       ),
@@ -185,5 +187,47 @@ void main() {
       File(p.join(folder.path, 'Un día.md')).readAsStringSync(),
       '# Un día\n\n',
     );
+  });
+
+  testWidgets('the marks, and the way to one in another text', (t) async {
+    await show(t, wide);
+    await t.tap(find.text('marks'));
+    await t.pumpAndSettle();
+    await picture(t, 'marks_wide_light');
+    await t.tap(find.text('all texts').last);
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Comprobar si conviene').last);
+    await t.pumpAndSettle();
+    final writing = texts.open!.writing!;
+    final at = writing.selection;
+    expect(writing.textIn(at.start, at.end), startsWith('Comprobar'));
+  });
+
+  testWidgets('a link is chosen from the titles and followed', (t) async {
+    await show(t, wide);
+    final writing = texts.open!.writing!;
+    await t.tapAt(t.getCenter(find.byType(WritingArea)));
+    final end = writing.startOf(2) + writing.lines[2].text.length;
+    writing
+      ..select(TextSelection.collapsed(offset: end))
+      ..replaceSelection(' [[elo');
+    await t.pumpAndSettle();
+    // The titles lie over the screen.
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/linking_wide_light.png'),
+    );
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(writing.lines[2].text, endsWith(' [[Elogio del margen]]'));
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.control);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.control);
+    await t.pump(const Duration(seconds: 6));
+    await t.pumpAndSettle();
+    expect(texts.open!.title, 'Elogio del margen');
+    expect(find.text('linked from'), findsOneWidget);
+    await picture(t, 'linked_from_wide_light');
   });
 }

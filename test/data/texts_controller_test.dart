@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gr0weth/data/export.dart';
 import 'package:gr0weth/data/settings.dart';
 import 'package:gr0weth/data/text_folder.dart';
 import 'package:gr0weth/features/texts_controller.dart';
@@ -122,4 +123,43 @@ void main() {
     expect(texts.found.map((f) => f.entry.title), ['La atención', 'Uno']);
     expect(texts.found.last.excerpt, contains('atención'));
   });
+
+  test('a new title goes into the links of the whole folder', () async {
+    file('one.md').writeAsStringSync('# One\n\nSee [[One]].');
+    file('two.md')
+        .writeAsStringSync('[[one|the first]], [[One]] and `[[One]]`');
+    file('three.md').writeAsStringSync('One\r\n');
+    await start();
+    final one = texts.linked('ONE')!;
+    expect(texts.linkedFrom(one).single.entry.title, 'two');
+    texts.choose(one);
+    one.writing!.replace(2, 5, 'First: a start');
+    await texts.settle();
+    expect(
+      file('two.md').readAsStringSync(),
+      '[[First: a start|the first]], [[First: a start]] and `[[One]]`',
+    );
+    expect(file('one.md').readAsStringSync(), contains('[[First: a start]]'));
+    expect(file('three.md').readAsStringSync(), 'One\r\n');
+    expect(texts.notice, contains('two'));
+  });
+
+  test(
+    'exporting all leads from file to file and overwrites nothing',
+    () async {
+      file('a b.md').writeAsStringSync('# A\n\n[[B]] ##x##');
+      Directory(p.join(folder.path, 'in')).createSync();
+      file('in/b.md').writeAsStringSync('# B\n\n[[A]]');
+      await start();
+      final all = texts.exportAll();
+      expect(all['a b.md'], '# A\n\n[B](in/b.md) x');
+      expect(all[p.join('in', 'b.md')], '# B\n\n[A](../a%20b.md)');
+      final out = Directory.systemTemp.createTempSync('export');
+      addTearDown(() => out.deleteSync(recursive: true));
+      final first = await writeToNewFolder(out.path, 'Out', all);
+      final second = await writeToNewFolder(out.path, 'Out', all);
+      expect(first.path, isNot(second.path));
+      expect(File(p.join(second.path, 'in', 'b.md')).existsSync(), isTrue);
+    },
+  );
 }
