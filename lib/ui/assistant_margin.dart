@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../data/model_api.dart';
 import '../design/tokens.dart';
 import '../features/assistant_controller.dart';
+import '../features/books_controller.dart';
 import '../features/suggestion.dart';
 import '../features/texts_controller.dart';
+import 'books_part.dart';
 import 'word_button.dart';
 import 'word_field.dart';
 
@@ -18,6 +20,8 @@ class AssistantMargin extends StatefulWidget {
     required this.onPassage,
     this.onOpen,
     this.onAddQuotes,
+    this.books,
+    this.onChooseBooks,
   });
 
   final AssistantController assistant;
@@ -27,6 +31,8 @@ class AssistantMargin extends StatefulWidget {
   final ValueChanged<TextSelection> onPassage;
   final Future<void> Function(Uri address)? onOpen;
   final Future<void> Function()? onAddQuotes;
+  final BooksController? books;
+  final Future<void> Function()? onChooseBooks;
 
   @override
   State<AssistantMargin> createState() => _AssistantMarginState();
@@ -35,6 +41,7 @@ class AssistantMargin extends StatefulWidget {
 class _AssistantMarginState extends State<AssistantMargin> {
   var _isSettingUp = false;
   var _showsSent = false;
+  var _showsBooks = false;
 
   AssistantController get _assistant => widget.assistant;
 
@@ -96,9 +103,12 @@ class _AssistantMarginState extends State<AssistantMargin> {
               help.name,
               isOn: asked == help,
               // Quotes are found without a model too.
-              onPressed: () => _assistant.place == null && help != Help.quotes
-                  ? setState(() => _isSettingUp = true)
-                  : _assistant.ask(help, entry),
+              onPressed: () {
+                setState(() => _showsBooks = false);
+                _assistant.place == null && help != Help.quotes
+                    ? setState(() => _isSettingUp = true)
+                    : _assistant.ask(help, entry);
+              },
             ),
         ],
       ),
@@ -121,6 +131,14 @@ class _AssistantMarginState extends State<AssistantMargin> {
               label: 'Add what Scholion exported',
               style: AppType.hint,
               onPressed: add,
+            ),
+          if (widget.books != null)
+            WordButton(
+              'books',
+              label: 'The books to look for quotes in',
+              isOn: _showsBooks,
+              style: AppType.hint,
+              onPressed: () => setState(() => _showsBooks = !_showsBooks),
             ),
           if (sent != null)
             WordButton(
@@ -158,7 +176,13 @@ class _AssistantMarginState extends State<AssistantMargin> {
             WordButton('stop', onPressed: _assistant.callOff),
           ],
         ),
-      if (_showsSent && sent != null) ...[
+      if ((_showsBooks, widget.books, widget.onChooseBooks) case (
+        true,
+        final books?,
+        final choose?,
+      ))
+        BooksPart(books: books, onChoose: choose)
+      else if (_showsSent && sent != null) ...[
         SelectableText(
           sent,
           style: AppType.mono.copyWith(color: colors.inkSoft),
@@ -388,6 +412,7 @@ class _SetUpState extends State<_SetUp> {
             service == Service.ollama
                 ? 'Your text stays where Ollama runs.'
                 : 'Your text goes to this service, and only when you ask. '
+                      'For quotes, passages from your books go with it. '
                       'The key stays in the secure storage of this device.',
             style: hint,
           ),

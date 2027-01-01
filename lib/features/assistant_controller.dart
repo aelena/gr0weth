@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../data/model_api.dart';
 import '../data/passages.dart';
@@ -17,13 +18,22 @@ import 'texts_controller.dart';
 /// Asks when the user says so, and holds the answers for each text. It changes
 /// a text only through [apply].
 class AssistantController extends ChangeNotifier {
-  AssistantController(this._settings, this._secrets, this._highlights) {
+  AssistantController(
+    this._settings,
+    this._secrets,
+    this._highlights, {
+    PassageSource? books,
+  }) : _quotes = PassageSources([
+         (source: _highlights, limit: _choice),
+         if (books != null) (source: books, limit: 40),
+       ]) {
     _place = _settings.place;
   }
 
   final Settings _settings;
   final Secrets _secrets;
   final ScholionHighlights _highlights;
+  final PassageSource _quotes;
 
   Place? _place;
   Asking? _asking;
@@ -119,7 +129,7 @@ class AssistantController extends ChangeNotifier {
   /// What was last added.
   String? get added => _added;
 
-  /// How many passages a model is given to choose from.
+  /// How many highlights a model is given to choose from.
   static const _choice = 150;
 
   /// Asks about the selection in [entry], or else the whole text.
@@ -142,10 +152,10 @@ class AssistantController extends ChangeNotifier {
     notifyListeners();
     try {
       final passages = isQuotes
-          ? await _highlights.search(text, limit: _choice)
+          ? await _quotes.search(text, limit: _choice)
           : const <({Passage passage, bool isNear})>[];
       if (isQuotes && passages.isEmpty) {
-        throw const NoAnswer('There are no quotes to choose from yet.');
+        throw const NoAnswer('There are no quotes near this yet.');
       }
       if (place == null) {
         // Without a model, by the words they share.
@@ -180,6 +190,8 @@ class AssistantController extends ChangeNotifier {
       if (!asking.isOff) _trouble = error.why;
     } on FileSystemException {
       _trouble = 'The quotes cannot be read.';
+    } on SqliteException {
+      _trouble = 'The index of the books cannot be read.';
     } on PlatformException {
       _trouble = 'The system does not give the key.';
     } finally {

@@ -44,7 +44,15 @@ Builds, file access, touch. Android can go in parallel.
 - [ ] The same text opens and is edited on Windows, macOS and iPad without differences
 
 ## Phase 2. Local RAG
-Index the e-book library and use it from `quotes`, `parallels` and `deepen`, filtered by the owner's categories. Needs first: how many books, in which formats, and how they are categorised.
+300 to 500 books, EPUB and PDF, categorised by folders. No graphics card at first. Design in `decisions/books.md`. One pull request for each stage:
+
+1. Read the books and search them by words. Works without a model.
+2. Search by meaning, with a local model and indexing in the background.
+3. Use it from `parallels` and `deepen` too, filtered by folder.
+4. Read scanned PDFs.
+5. Open the passage in Scholion.
+
+- [x] 300 books are read in the background, and the reading can be stopped and goes on later
 
 - [ ] Each passage shows book, author and place
 - [ ] With a local model, no query leaves the computer

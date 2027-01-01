@@ -15,6 +15,7 @@ Future<void> main() async {
     WritingApp(
       settings: await Settings.load(own.path),
       quotes: p.join(own.path, 'quotes'),
+      bookIndex: p.join(own.path, 'books.sqlite'),
     ),
   );
 }

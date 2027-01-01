@@ -33,7 +33,7 @@ Make editorial remarks: repetition, gaps in the reasoning, ambiguity, rhythm, th
 - "words" says what happens in the passage and why it may trouble a reader. It does not say how to phrase it instead.
 - "lead" is empty.''',
   Help.quotes: '''
-The user message ends with numbered passages that the writer marked in books, after the line "MARKED IN BOOKS". Choose those that belong beside the text because they support it, oppose it or open it up. At most five, the best first, and none when none fits. A shared word alone is no reason. They may be in another language than the text.
+The user message ends with numbered passages from the writer's books, after the line "FROM BOOKS". Choose those that belong beside the text because they support it, oppose it or open it up. At most five, the best first, and none when none fits. A shared word alone is no reason. They may be in another language than the text.
 - "number" is the number of the passage. Do not repeat its words.
 - "passage" is the place in the text that it belongs to.
 - "words" says in one sentence what the one has to do with the other.''',
@@ -86,7 +86,7 @@ Question questionFor(
   text: [
     withoutNotes(text),
     if (help == Help.quotes) ...[
-      'MARKED IN BOOKS',
+      'FROM BOOKS',
       for (final (i, passage) in passages.indexed)
         '${i + 1}. ${passage.text}\n(${passage.reference})',
     ],

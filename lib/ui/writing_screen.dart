@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
 import '../features/assistant_controller.dart';
+import '../features/books_controller.dart';
 import '../features/spelling_controller.dart';
 import '../features/texts_controller.dart';
 import '../writing/marks.dart';
@@ -31,6 +32,8 @@ class WritingScreen extends StatefulWidget {
     this.onExport,
     this.onOpen,
     this.onAddQuotes,
+    this.books,
+    this.onChooseBooks,
     this.blinks = true,
   });
 
@@ -50,6 +53,10 @@ class WritingScreen extends StatefulWidget {
 
   /// Asks for exports of Scholion and takes them in.
   final Future<void> Function()? onAddQuotes;
+
+  /// Null where there is no folder of books to read.
+  final BooksController? books;
+  final Future<void> Function()? onChooseBooks;
   final bool blinks;
 
   @override
@@ -443,6 +450,8 @@ class _WritingScreenState extends State<WritingScreen> {
           texts: _texts,
           onOpen: widget.onOpen,
           onAddQuotes: widget.onAddQuotes,
+          books: widget.books,
+          onChooseBooks: widget.onChooseBooks,
           onPassage: (place) => _toPassage(place, isNarrow: isNarrow),
         );
 

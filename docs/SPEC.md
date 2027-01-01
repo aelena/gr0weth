@@ -75,7 +75,7 @@ The assistant asks one interface and does not know what is behind it:
     passage: text, title, authors, place, link, book_id
 
 - **Scholion** comes first. It exports a book's highlights as [JSON](https://github.com/aelena/scholion/blob/main/docs/decisions/json-export.md), with a link that opens the passage.
-- **A local RAG** over the user's e-books comes in phase 2, as a service on the user's computer. With Scholion's `book_id`, its quotes open there too.
+- **A local RAG** over the user's e-books comes in phase 2, inside the app and on the user's computer only. It uses Scholion's `book_id`, so that a book can open there too. See `decisions/books.md`.
 
 ## 6. Architecture
 
