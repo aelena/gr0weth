@@ -35,7 +35,7 @@ Providers, `correct`, `edit`, `parallels`, `deepen`, the margin, kept notes.
 ## M4. Quotes from Scholion
 Import of highlights, `quotes`, and inserting a quote with its reference.
 
-- [ ] Each quote matches the highlight letter for letter
+- [x] Each quote matches the highlight letter for letter
 - [ ] Its link opens the book at the passage
 
 ## M5. macOS and iPad

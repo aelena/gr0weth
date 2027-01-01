@@ -3,12 +3,15 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_name.dart';
 import 'data/export.dart';
+import 'data/passages.dart';
 import 'data/secrets.dart';
 import 'data/settings.dart';
 import 'data/spelling.dart';
@@ -21,9 +24,12 @@ import 'ui/writing_screen.dart';
 import 'writing/marks.dart';
 
 class WritingApp extends StatefulWidget {
-  const WritingApp({super.key, required this.settings});
+  const WritingApp({super.key, required this.settings, required this.quotes});
 
   final Settings settings;
+
+  /// The folder for what comes from Scholion.
+  final String quotes;
 
   @override
   State<WritingApp> createState() => _WritingAppState();
@@ -39,6 +45,7 @@ class _WritingAppState extends State<WritingApp> {
   late final _assistant = AssistantController(
     widget.settings,
     const SystemSecrets(),
+    ScholionHighlights(widget.quotes),
   );
 
   /// A phone or tablet gives the app a folder of its own instead.
@@ -66,6 +73,34 @@ class _WritingAppState extends State<WritingApp> {
   Future<void> _chooseFolder() async {
     final folder = await FilePicker.pickDirectory();
     if (folder != null) await _texts.openFolder(folder.toFilePath());
+  }
+
+  Future<void> _addQuotes() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    final exports = <String>[];
+    for (final file in files) {
+      // What is no text is no export either, and is said to be none.
+      exports.add(utf8.decode(await file.readAsBytes(), allowMalformed: true));
+    }
+    if (exports.isNotEmpty) await _assistant.addQuotes(exports);
+  }
+
+  Future<void> _open(Uri address) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(address, mode: LaunchMode.externalApplication);
+    } on PlatformException {
+      opened = false;
+    }
+    if (opened) return;
+    _texts.say(
+      address.isScheme('scholion')
+          ? 'Scholion does not open. Is it installed?'
+          : 'Nothing on this device opens $address.',
+    );
   }
 
   /// Asks where to, and writes clean Markdown there.
@@ -121,6 +156,8 @@ class _WritingAppState extends State<WritingApp> {
       spelling: _spelling,
       assistant: _assistant,
       onChooseFolder: _choosesFolder ? _chooseFolder : null,
+      onOpen: _open,
+      onAddQuotes: _addQuotes,
       onExport: _choosesFolder ? _export : null,
     ),
   );

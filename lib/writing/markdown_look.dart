@@ -45,8 +45,6 @@ class MarkdownLook {
   static final _heading = RegExp(r'^ {0,3}(#{1,6})[ \t]+');
   static final _quote = RegExp(r'^ {0,3}(?:>[ \t]?)+');
   static final _entry = RegExp(r'^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+');
-  static final _webLink = RegExp(r'!?\[([^\[\]]+)\](\([^()\s]+\))');
-  static final _address = RegExp(r'(?:https?://|www\.)[^\s<>]*[^\s<>.,;:!?)]');
 
   late final _marks = [
     for (final kind in MarkKind.values) (kind.pattern, markStyle(colors, kind)),
@@ -143,14 +141,14 @@ class MarkdownLook {
       hide(link.end - 2, link.end);
       take(link.start, link.end);
     }
-    for (final link in _webLink.allMatches(rest.join())) {
+    for (final link in webLinkPattern.allMatches(rest.join())) {
       final end = link.end - link[2]!.length - 1;
       final start = end - link[1]!.length;
       parts.add((from: start, to: end, style: _link));
       hide(link.start, start);
       hide(end, link.end);
     }
-    for (final address in _address.allMatches(rest.join())) {
+    for (final address in addressPattern.allMatches(rest.join())) {
       parts.add((from: address.start, to: address.end, style: _link));
       take(address.start, address.end);
     }

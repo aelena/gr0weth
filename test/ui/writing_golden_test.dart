@@ -4,6 +4,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gr0weth/data/model_api.dart';
+import 'package:gr0weth/data/passages.dart';
 import 'package:gr0weth/data/secrets.dart';
 import 'package:gr0weth/data/settings.dart';
 import 'package:gr0weth/data/spelling.dart';
@@ -93,6 +94,7 @@ void main() {
       await t.runAsync(() => Settings.load(folder.parent.path)) ??
           Settings(File(''), {}),
       const NoSecrets(),
+      ScholionHighlights(p.join(folder.parent.path, 'quotes')),
     );
     addTearDown(assistant.dispose);
     if (suggests) {
@@ -115,6 +117,8 @@ void main() {
           assistant: assistant,
           onChooseFolder: () async {},
           onExport: ({required isWhole}) async {},
+          onOpen: (_) async {},
+          onAddQuotes: () async {},
           blinks: false,
         ),
       ),
@@ -267,6 +271,8 @@ void main() {
   testWidgets('choosing who reads along', (t) async {
     await show(t, wide);
     await t.tap(find.text('ask'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('no provider'));
     await t.pumpAndSettle();
     await t.tap(find.text('OpenAI or compatible'));
     await t.pumpAndSettle();

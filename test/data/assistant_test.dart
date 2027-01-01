@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gr0weth/data/model_api.dart';
+import 'package:gr0weth/data/passages.dart';
 import 'package:gr0weth/data/secrets.dart';
 import 'package:gr0weth/data/settings.dart';
 import 'package:gr0weth/features/asking.dart';
@@ -70,7 +71,11 @@ void main() {
     final settings = await Settings.load(p.join(folder.path, '.settings'));
     texts = TextsController(settings, saveRest: const Duration(hours: 1));
     await texts.openFolder(folder.path);
-    assistant = AssistantController(settings, InMemory());
+    assistant = AssistantController(
+      settings,
+      InMemory(),
+      ScholionHighlights(p.join(folder.path, '.quotes')),
+    );
   });
   tearDown(() async {
     assistant.dispose();

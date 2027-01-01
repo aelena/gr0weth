@@ -1,6 +1,7 @@
 /// Sample texts and suggestions for the pictures of the writing screen.
 library;
 
+import 'package:gr0weth/data/passages.dart';
 import 'package:gr0weth/features/suggestion.dart';
 
 class SampleText {
@@ -18,6 +19,17 @@ List<SampleText> sampleTexts() => const [
       'El inciso va entre comas.',
       passage: 'y solo entonces mira',
       correction: 'y, solo entonces, mira',
+    ),
+    Suggestion(
+      'quotes',
+      'Pide lo mismo que tu primer párrafo, con otro verbo: sopesar.',
+      source: Passage(
+        id: 'bacon',
+        text: 'Read not to contradict and confute; but to weigh and consider.',
+        title: 'The Essays',
+        authors: ['Bacon'],
+        page: 204,
+      ),
     ),
     Suggestion(
       'edit',

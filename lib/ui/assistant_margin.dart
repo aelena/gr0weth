@@ -16,6 +16,8 @@ class AssistantMargin extends StatefulWidget {
     required this.assistant,
     required this.texts,
     required this.onPassage,
+    this.onOpen,
+    this.onAddQuotes,
   });
 
   final AssistantController assistant;
@@ -23,6 +25,8 @@ class AssistantMargin extends StatefulWidget {
 
   /// Shows the words that a suggestion is about.
   final ValueChanged<TextSelection> onPassage;
+  final Future<void> Function(Uri address)? onOpen;
+  final Future<void> Function()? onAddQuotes;
 
   @override
   State<AssistantMargin> createState() => _AssistantMarginState();
@@ -63,7 +67,7 @@ class _AssistantMarginState extends State<AssistantMargin> {
               Space.l,
               Space.xl,
             ),
-            children: _isSettingUp || _assistant.place == null
+            children: _isSettingUp
                 ? [
                     _SetUp(
                       assistant: _assistant,
@@ -91,7 +95,10 @@ class _AssistantMarginState extends State<AssistantMargin> {
             WordButton(
               help.name,
               isOn: asked == help,
-              onPressed: () => _assistant.ask(help, entry),
+              // Quotes are found without a model too.
+              onPressed: () => _assistant.place == null && help != Help.quotes
+                  ? setState(() => _isSettingUp = true)
+                  : _assistant.ask(help, entry),
             ),
         ],
       ),
@@ -103,11 +110,18 @@ class _AssistantMarginState extends State<AssistantMargin> {
         spacing: Space.m,
         children: [
           WordButton(
-            _assistant.place!.service.title,
+            _assistant.place?.service.title ?? 'no provider',
             label: 'Change the provider',
             style: AppType.hint,
             onPressed: () => setState(() => _isSettingUp = true),
           ),
+          if (widget.onAddQuotes case final add?)
+            WordButton(
+              'add quotes',
+              label: 'Add what Scholion exported',
+              style: AppType.hint,
+              onPressed: add,
+            ),
           if (sent != null)
             WordButton(
               'sent',
@@ -127,6 +141,8 @@ class _AssistantMarginState extends State<AssistantMargin> {
             style: AppType.body.copyWith(color: colors.accent),
           ),
         ),
+      if (_assistant.added case final added?)
+        Semantics(liveRegion: true, child: Text(added, style: hint)),
       if (_assistant.isAsking)
         Row(
           children: [
@@ -172,14 +188,20 @@ class _AssistantMarginState extends State<AssistantMargin> {
       children: [
         Text(suggestion.kind, style: faint),
         const SizedBox(height: Space.xs),
-        if (suggestion.quote case final quote?)
+        if (suggestion.source case final source?) ...[
           Text.rich(
             TextSpan(
-              text: quote,
+              text: source.text,
               style: TextStyle(backgroundColor: colors.ochre),
             ),
             style: AppType.body.copyWith(color: colors.ink),
           ),
+          const SizedBox(height: Space.xs),
+          Text(
+            source.reference,
+            style: AppType.mono.copyWith(color: colors.inkFaint),
+          ),
+        ],
         if (suggestion.correction case final correction?)
           Text(
             '${suggestion.passage} → $correction',
@@ -193,10 +215,11 @@ class _AssistantMarginState extends State<AssistantMargin> {
             style: AppType.bodyItalic.copyWith(color: colors.inkFaint),
           ),
         const SizedBox(height: Space.xs),
-        Text(
-          suggestion.words,
-          style: AppType.body.copyWith(color: colors.inkSoft),
-        ),
+        if (suggestion.words.isNotEmpty)
+          Text(
+            suggestion.words,
+            style: AppType.body.copyWith(color: colors.inkSoft),
+          ),
         if (suggestion.place case final from?) ...[
           const SizedBox(height: Space.xs),
           Text(from, style: AppType.mono.copyWith(color: colors.inkFaint)),
@@ -210,6 +233,20 @@ class _AssistantMarginState extends State<AssistantMargin> {
               WordButton(
                 'apply',
                 onPressed: () => _assistant.apply(entry, suggestion),
+              ),
+            if (suggestion.source != null)
+              WordButton(
+                'insert',
+                onPressed: () => _assistant.insert(entry, suggestion),
+              ),
+            if ((suggestion.source?.link, widget.onOpen) case (
+              final link?,
+              final open?,
+            ))
+              WordButton(
+                'open',
+                label: 'Open the book at this passage',
+                onPressed: () => open(link),
               ),
             if (place != null)
               WordButton('show', onPressed: () => widget.onPassage(place)),
@@ -362,8 +399,7 @@ class _SetUpState extends State<_SetUp> {
           children: [
             if (service != null) WordButton('save', onPressed: _save),
             if (_hasKey) WordButton('forget key', onPressed: _forget),
-            if (widget.assistant.place != null)
-              WordButton('cancel', onPressed: widget.onDone),
+            WordButton('cancel', onPressed: widget.onDone),
           ],
         ),
       ],

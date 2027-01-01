@@ -29,6 +29,8 @@ class WritingScreen extends StatefulWidget {
     this.assistant,
     this.onChooseFolder,
     this.onExport,
+    this.onOpen,
+    this.onAddQuotes,
     this.blinks = true,
   });
 
@@ -42,6 +44,12 @@ class WritingScreen extends StatefulWidget {
 
   /// Asks for a place and writes there, the open text or all of them.
   final Future<void> Function({required bool isWhole})? onExport;
+
+  /// Opens an address outside the app.
+  final Future<void> Function(Uri address)? onOpen;
+
+  /// Asks for exports of Scholion and takes them in.
+  final Future<void> Function()? onAddQuotes;
   final bool blinks;
 
   @override
@@ -140,6 +148,11 @@ class _WritingScreenState extends State<WritingScreen> {
     _text!.select(place);
     _focus.requestFocus();
   }
+
+  void _follow(String target) => switch (outsideAddress(target)) {
+    final address? => widget.onOpen?.call(address),
+    null => _texts.follow(target),
+  };
 
   void _toggleAssistant() => setState(() {
     _showsMargin = _showsMarks || !_showsMargin;
@@ -428,6 +441,8 @@ class _WritingScreenState extends State<WritingScreen> {
       : AssistantMargin(
           assistant: widget.assistant!,
           texts: _texts,
+          onOpen: widget.onOpen,
+          onAddQuotes: widget.onAddQuotes,
           onPassage: (place) => _toPassage(place, isNarrow: isNarrow),
         );
 
@@ -467,7 +482,7 @@ class _WritingScreenState extends State<WritingScreen> {
         blinks: widget.blinks,
         spelling: widget.spelling,
         titlesFor: _texts.titlesFor,
-        onFollow: _texts.follow,
+        onFollow: _follow,
         below: linkedFrom.isEmpty
             ? null
             : LinkedFrom(found: linkedFrom, onChosen: _choose, side: around),
