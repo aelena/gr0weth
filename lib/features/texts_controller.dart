@@ -110,7 +110,7 @@ class TextsController extends ChangeNotifier {
     _words = '';
     notifyListeners();
     await _look();
-    if (_isGone) return;
+    if (_isDisposed) return;
     _isLoading = false;
     _settings.remember(folder: root);
     _watching = _folder!.changes().listen(
@@ -358,7 +358,7 @@ class TextsController extends ChangeNotifier {
   void notifyListeners() {
     _byKey = null;
     // Reading or saving can end after the window is closed.
-    if (!_isGone) super.notifyListeners();
+    if (!_isDisposed) super.notifyListeners();
   }
 
   /// Opens what a link means. A text that is not there yet is made.
@@ -532,11 +532,8 @@ class TextsController extends ChangeNotifier {
 
   var _isDisposed = false;
 
-  var _isGone = false;
-
   @override
   void dispose() {
-    _isGone = true;
     _isDisposed = true;
     _saving?.cancel();
     _savingAtMost?.cancel();
