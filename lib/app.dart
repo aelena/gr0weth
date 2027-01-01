@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_name.dart';
+import 'data/book_index.dart';
 import 'data/export.dart';
 import 'data/passages.dart';
 import 'data/secrets.dart';
@@ -18,18 +19,27 @@ import 'data/spelling.dart';
 import 'data/text_folder.dart';
 import 'design/theme.dart';
 import 'features/assistant_controller.dart';
+import 'features/books_controller.dart';
 import 'features/spelling_controller.dart';
 import 'features/texts_controller.dart';
 import 'ui/writing_screen.dart';
 import 'writing/marks.dart';
 
 class WritingApp extends StatefulWidget {
-  const WritingApp({super.key, required this.settings, required this.quotes});
+  const WritingApp({
+    super.key,
+    required this.settings,
+    required this.quotes,
+    required this.bookIndex,
+  });
 
   final Settings settings;
 
   /// The folder for what comes from Scholion.
   final String quotes;
+
+  /// The file with the words of the books. It can be deleted at any time.
+  final String bookIndex;
 
   @override
   State<WritingApp> createState() => _WritingAppState();
@@ -46,7 +56,13 @@ class _WritingAppState extends State<WritingApp> {
     widget.settings,
     const SystemSecrets(),
     ScholionHighlights(widget.quotes),
+    books: _books,
   );
+
+  /// A phone or tablet has no folder of books to read.
+  late final _books = _choosesFolder
+      ? BooksController(widget.settings, BookIndex(widget.bookIndex))
+      : null;
 
   /// A phone or tablet gives the app a folder of its own instead.
   static final _choosesFolder = switch (defaultTargetPlatform) {
@@ -68,11 +84,17 @@ class _WritingAppState extends State<WritingApp> {
       await Directory(own).create(recursive: true);
     }
     await _texts.start(fallback: own);
+    await _books?.read();
   }
 
   Future<void> _chooseFolder() async {
     final folder = await FilePicker.pickDirectory();
     if (folder != null) await _texts.openFolder(folder.toFilePath());
+  }
+
+  Future<void> _chooseBooks() async {
+    final folder = await FilePicker.pickDirectory();
+    if (folder != null) await _books?.choose(folder.toFilePath());
   }
 
   Future<void> _addQuotes() async {
@@ -138,6 +160,7 @@ class _WritingAppState extends State<WritingApp> {
   @override
   void dispose() {
     _assistant.dispose();
+    _books?.dispose();
     _texts.dispose();
     _spelling?.dispose();
     super.dispose();
@@ -155,6 +178,8 @@ class _WritingAppState extends State<WritingApp> {
       texts: _texts,
       spelling: _spelling,
       assistant: _assistant,
+      books: _books,
+      onChooseBooks: _chooseBooks,
       onChooseFolder: _choosesFolder ? _chooseFolder : null,
       onOpen: _open,
       onAddQuotes: _addQuotes,

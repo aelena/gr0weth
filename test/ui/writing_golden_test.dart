@@ -10,7 +10,10 @@ import 'package:gr0weth/data/settings.dart';
 import 'package:gr0weth/data/spelling.dart';
 import 'package:gr0weth/data/text_folder.dart';
 import 'package:gr0weth/design/theme.dart';
+import 'package:gr0weth/data/book_index.dart';
+import 'package:gr0weth/data/book_text.dart';
 import 'package:gr0weth/features/assistant_controller.dart';
+import 'package:gr0weth/features/books_controller.dart';
 import 'package:gr0weth/features/spelling_controller.dart';
 import 'package:gr0weth/features/texts_controller.dart';
 import 'package:gr0weth/ui/writing_screen.dart';
@@ -57,6 +60,7 @@ class NoSecrets implements Secrets {
 void main() {
   late Directory folder;
   late TextsController texts;
+  late BooksController books;
 
   setUp(() {
     final own = Directory.systemTemp.createTempSync('gr0weth');
@@ -97,6 +101,13 @@ void main() {
       ScholionHighlights(p.join(folder.parent.path, 'quotes')),
     );
     addTearDown(assistant.dispose);
+    books = BooksController(
+      Settings(File(p.join(folder.parent.path, 'b', 'settings.json')), {
+        'books': '/home/me/Libros',
+      }),
+      BookIndex(p.join(folder.parent.path, 'books.sqlite')),
+    );
+    addTearDown(books.dispose);
     if (suggests) {
       await t.runAsync(
         () => assistant.choose((
@@ -119,6 +130,8 @@ void main() {
           onExport: ({required isWhole}) async {},
           onOpen: (_) async {},
           onAddQuotes: () async {},
+          books: books,
+          onChooseBooks: () async {},
           blinks: false,
         ),
       ),
@@ -277,6 +290,26 @@ void main() {
     await t.tap(find.text('OpenAI or compatible'));
     await t.pumpAndSettle();
     await picture(t, 'provider_wide_light');
+  });
+
+  testWidgets('the books, and those without words', (t) async {
+    await show(t, wide);
+    books.show(
+      (
+        books: 274,
+        passages: 114250,
+        troubles: const [
+          (path: 'Historia/Actas de 1812.pdf', trouble: BookTrouble.noText),
+          (path: 'Novela/Prestado.epub', trouble: BookTrouble.protected),
+        ],
+      ),
+      (done: 274, all: 412, name: 'Los ensayos.epub'),
+    );
+    await t.tap(find.text('ask'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('books'));
+    await t.pumpAndSettle();
+    await picture(t, 'books_wide_light');
   });
 
   testWidgets('apply changes those letters and nothing else', (t) async {

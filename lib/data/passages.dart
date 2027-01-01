@@ -15,6 +15,7 @@ class Passage {
     required this.title,
     this.authors = const [],
     this.page,
+    this.place,
     this.link,
   });
 
@@ -26,6 +27,9 @@ class Passage {
   final List<String> authors;
   final int? page;
 
+  /// Where in the book, when it has no number: a chapter, or a page of a PDF.
+  final String? place;
+
   /// Opens the book at the passage.
   final Uri? link;
 
@@ -33,6 +37,7 @@ class Passage {
     if (authors.isNotEmpty) authors.join(', '),
     title,
     if (page != null) '$page',
+    if (place case final place? when place.isNotEmpty) place,
   ].join(', ');
 
   /// The passage and where it is from, as Markdown.
@@ -181,6 +186,34 @@ class ScholionHighlights implements PassageSource {
     return [
       for (final one in found.take(limit))
         (passage: one.passage, isNear: one.weight > 0),
+    ];
+  }
+}
+
+/// Several sources as one. What is near comes first, each source in turn.
+class PassageSources implements PassageSource {
+  const PassageSources(this._sources);
+
+  final List<({PassageSource source, int limit})> _sources;
+
+  @override
+  Future<List<({Passage passage, bool isNear})>> search(
+    String query, {
+    int limit = 7,
+  }) async {
+    final found = await Future.wait([
+      for (final (:source, limit: own) in _sources)
+        source.search(query, limit: math.min(limit, own)),
+    ]);
+    final near = [
+      for (final own in found) own.where((one) => one.isNear).toList(),
+    ];
+    final longest = near.fold(0, (most, own) => math.max(most, own.length));
+    return [
+      for (var i = 0; i < longest; i++)
+        for (final own in near)
+          if (i < own.length) own[i],
+      for (final own in found) ...own.where((one) => !one.isNear),
     ];
   }
 }

@@ -24,6 +24,7 @@ class Settings {
 
   String? get folder => _string('folder');
   String? get lastText => _string('last_text');
+  String? get books => _string('books');
 
   String? _string(String name) => switch (_values[name]) {
     final String value => value,
@@ -51,9 +52,10 @@ class Settings {
     _save();
   }
 
-  void remember({String? folder, String? lastText}) {
+  void remember({String? folder, String? lastText, String? books}) {
     if (folder != null) _values['folder'] = folder;
     if (lastText != null) _values['last_text'] = lastText;
+    if (books != null) _values['books'] = books;
     _save();
   }
 
