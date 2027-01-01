@@ -4,7 +4,12 @@
 
 A quiet, local-first Markdown editor with an assistant that reads and suggests, and never writes for you. The companion of [Scholion](https://github.com/aelena/scholion): there you read and annotate, here you write.
 
-**Status:** specification. There is no app yet.
+**Status:** foundations. The writing screen works with sample texts and saves nothing yet.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="test/ui/goldens/writing_wide_dark.png">
+  <img src="test/ui/goldens/writing_wide_light.png" alt="The writing screen: texts on the left, the text in the middle, suggestions on the right">
+</picture>
 
 - **Your texts are `.md` files** in a folder of your own.
 - **The assistant stays in the margin.** Corrections, editorial remarks, quotes and parallel ideas, only when you ask.
@@ -16,3 +21,15 @@ A quiet, local-first Markdown editor with an assistant that reads and suggests, 
 | [Specification](docs/SPEC.md) | What the app does, its Markdown marks and its rules |
 | [Design](docs/DESIGN.md) | How it looks, on top of Scholion's design |
 | [Milestones](docs/MILESTONES.md) | Build order and acceptance checks |
+| [Decisions](docs/decisions/) | Trials and choices, and why |
+
+## Build
+
+With [Flutter](https://docs.flutter.dev/get-started/install) 3.50.4, on Windows:
+
+```sh
+flutter pub get
+flutter run -d windows
+```
+
+Each CI run keeps a Windows build under **Artifacts**.

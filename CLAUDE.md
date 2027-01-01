@@ -6,7 +6,7 @@ A local-first Markdown editor with an assistant that suggests and never drafts. 
 - `docs/SPEC.md`: what the app does. Section 9 lists what is open, section 10 what is out of scope.
 - `docs/DESIGN.md`: how it looks. Binding for every screen.
 - `docs/MILESTONES.md`: build order and acceptance checks. Work on the current milestone only.
-- `docs/decisions/` (from M0 on): results of trials and decisions. These override the spec where they differ.
+- `docs/decisions/`: results of trials and decisions. These override the spec where they differ.
 
 ## Rules
 1. The app is fully usable offline, except for a cloud AI provider. Writing never waits on the network.
@@ -18,3 +18,8 @@ A local-first Markdown editor with an assistant that suggests and never drafts. 
 7. Secrets go in platform secure storage only: never in files, the index, logs or the repo.
 8. All colours, type sizes and spacing come from the design tokens. No literals in widgets, no default Material look.
 9. A new dependency must support Windows, macOS, iOS and Android, and is recorded in `docs/decisions/`.
+
+## Commands
+- `dart format lib test tool`, `flutter analyze` and `flutter test`: must pass before every push
+- Windows builds and the typing measurement run in GitHub Actions
+- After a change to the interface: `flutter test --update-goldens test/ui`, and look at the images

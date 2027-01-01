@@ -1,0 +1,13 @@
+# Dependencies
+
+Every dependency supports Windows, macOS, iOS and Android.
+
+| Dependency | Licence | Why |
+|---|---|---|
+| Flutter 3.50.4 | BSD-3-Clause | The framework, in the version Scholion uses. Pinned in `.github/workflows/ci.yml` |
+| `material_ui` | BSD-3-Clause | App shell and theme. By the Flutter team. Its own look is switched off in `lib/design/theme.dart` |
+| `flutter_lints` (development only) | BSD-3-Clause | Analyzer rules |
+
+**Fonts.** Cormorant Garamond, EB Garamond and IBM Plex Mono, under the SIL Open Font License 1.1, copied from Scholion with their licence texts.
+
+**From Scholion.** `lib/design/`, `lib/writing/formatting.dart` and most of `lib/writing/markdown_look.dart` began as copies of its files, which are GPL-3.0-or-later and by the same owner. The licence of this app is still to be chosen.
