@@ -13,6 +13,8 @@ import 'package:gr0weth/features/texts_controller.dart';
 import 'package:gr0weth/writing/marks.dart';
 import 'package:path/path.dart' as p;
 
+import '../remove_folder.dart';
+
 class NoSecrets implements Secrets {
   @override
   Future<String?> read(String name) async => null;
@@ -67,7 +69,7 @@ void main() {
     folder = Directory.systemTemp.createTempSync('gr0weth');
     highlights = ScholionHighlights(p.join(folder.path, '.quotes'));
   });
-  tearDown(() => folder.deleteSync(recursive: true));
+  tearDown(() => removeFolder(folder));
 
   test('an export is kept, and a newer one takes its place', () async {
     await highlights.add(export(bacon: 'old'));
