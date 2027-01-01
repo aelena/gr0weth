@@ -132,6 +132,9 @@ class AssistantController extends ChangeNotifier {
   /// How many highlights a model is given to choose from.
   static const _choice = 150;
 
+  /// How many passages of each source go along to other ends.
+  static const _beside = 12;
+
   /// Asks about the selection in [entry], or else the whole text.
   Future<void> ask(Help help, TextEntry entry) async {
     final place = _place;
@@ -151,9 +154,14 @@ class AssistantController extends ChangeNotifier {
     _about = entry;
     notifyListeners();
     try {
-      final passages = isQuotes
-          ? await _quotes.search(text, limit: _choice)
-          : const <({Passage passage, bool isNear})>[];
+      final passages = switch (help) {
+        Help.quotes => await _quotes.search(text, limit: _choice),
+        Help.parallels || Help.deepen => [
+          for (final one in await _quotes.search(text, limit: _beside))
+            if (one.isNear) one,
+        ],
+        Help.correct || Help.edit => const <({Passage passage, bool isNear})>[],
+      };
       if (isQuotes && passages.isEmpty) {
         throw const NoAnswer('There are no quotes near this yet.');
       }

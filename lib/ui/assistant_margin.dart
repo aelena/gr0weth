@@ -49,6 +49,7 @@ class _AssistantMarginState extends State<AssistantMargin> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
       _assistant,
+      widget.books,
       widget.texts,
       widget.texts.open?.writing,
     ]),
@@ -113,7 +114,12 @@ class _AssistantMarginState extends State<AssistantMargin> {
         ],
       ),
       Text(
-        hasSelection ? 'about the selection' : 'about the text',
+        [
+          hasSelection ? 'about the selection' : 'about the text',
+          // So that it is not forgotten.
+          if (widget.books?.chosen case final chosen? when chosen.isNotEmpty)
+            'with ${chosen.map((path) => path.split('/').last).join(', ')}',
+        ].join(', '),
         style: hint,
       ),
       Wrap(
@@ -412,7 +418,8 @@ class _SetUpState extends State<_SetUp> {
             service == Service.ollama
                 ? 'Your text stays where Ollama runs.'
                 : 'Your text goes to this service, and only when you ask. '
-                      'For quotes, passages from your books go with it. '
+                      'Passages from your books go with it, except to '
+                      'correct and edit. '
                       'The key stays in the secure storage of this device.',
             style: hint,
           ),

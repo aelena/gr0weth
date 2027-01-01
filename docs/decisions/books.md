@@ -27,6 +27,13 @@
 - **A long text is looked for in up to eight parts,** because one direction for all of it would say little.
 - **A passage that shares no word with the text is shown whole,** since nothing says which sentence is meant.
 
+## Stage 3: beside `parallels` and `deepen`, and by folder
+
+- **Up to 12 highlights and 12 passages go along,** only those near the text. The model says by number which one shows what it means, and the app shows its own copy. What the model only remembers stays `unverified`.
+- **`correct` and `edit` send nothing from the books.**
+- **The folders are the categories.** `books` lists the first ones that divide the library, and a folder around all the others is passed over. None chosen means all. The choice is kept, and the line above the answers names it.
+- **Highlights from Scholion are not filtered,** since their exports do not say which folder a book is in.
+
 ## Later stages
 
 - **Scanned PDFs** need their text recognised. Windows and macOS can both do it themselves.

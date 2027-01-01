@@ -26,6 +26,12 @@ class Settings {
   String? get lastText => _string('last_text');
   String? get books => _string('books');
 
+  /// The folders of books to look in, or none for all of them.
+  List<String> get shelves => switch (_values['shelves']) {
+    final List<dynamic> paths => [...paths.whereType<String>()],
+    _ => const [],
+  };
+
   /// Whether the books are to be found by meaning too.
   bool get byMeaning => _values['by_meaning'] == true;
 
@@ -60,10 +66,12 @@ class Settings {
     String? lastText,
     String? books,
     bool? byMeaning,
+    List<String>? shelves,
   }) {
     if (folder != null) _values['folder'] = folder;
     if (lastText != null) _values['last_text'] = lastText;
     if (books != null) _values['books'] = books;
+    if (shelves != null) _values['shelves'] = shelves;
     if (byMeaning != null) _values['by_meaning'] = byMeaning;
     _save();
   }

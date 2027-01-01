@@ -31,8 +31,14 @@ typedef BookCount = ({
 
   /// How many of the passages can be found by meaning.
   int understood,
+
+  /// The folders that divide the books, as the user made them.
+  List<Shelf> shelves,
   List<({String path, BookTrouble trouble})> troubles,
 });
+
+/// A folder within the folder of the books, and how many books are in it.
+typedef Shelf = ({String path, int books});
 
 typedef BookStep = ({int done, int all, String name});
 
@@ -151,6 +157,12 @@ class BookIndex implements PassageSource {
     books: _number(db, 'SELECT count(*) FROM books'),
     passages: _number(db, 'SELECT count(*) FROM passages'),
     understood: _number(db, 'SELECT count(*) FROM meanings'),
+    shelves: shelvesOf([
+      for (final row in db.select(
+        'SELECT path FROM files WHERE trouble IS NULL',
+      ))
+        row['path'] as String,
+    ]),
     troubles: [
       for (final row in db.select(
         'SELECT path, trouble FROM files WHERE trouble IS NOT NULL '
@@ -449,11 +461,12 @@ class BookIndex implements PassageSource {
   Future<List<({Passage passage, bool isNear})>> searchAlso(
     String query,
     List<Direction> about, {
+    List<String> shelves = const [],
     int limit = 7,
   }) {
     final path = this.path;
     return Isolate.run(
-      () => _with(path, (db) => _search(db, query, about, limit)),
+      () => _with(path, (db) => _search(db, query, about, shelves, limit)),
     );
   }
 
@@ -461,19 +474,30 @@ class BookIndex implements PassageSource {
     Database db,
     String query,
     List<Direction> about,
+    List<String> shelves,
     int limit,
   ) {
+    if (shelves.isNotEmpty) _choose(db, shelves);
+    const chosen =
+        'IN (SELECT id FROM passages WHERE book IN (SELECT book FROM chosen))';
     final terms = _tellingTerms(db, query);
     final byWords = [
       if (terms.isNotEmpty)
         for (final row in db.select(
           'SELECT rowid FROM words WHERE words MATCH ? '
+          // The sign keeps the words first, which is much faster.
+          '${shelves.isEmpty ? '' : 'AND +rowid $chosen '}'
           'ORDER BY bm25(words) LIMIT ?',
           [terms.map((term) => '"$term"*').join(' OR '), limit * 8],
         ))
           row.values.first! as int,
     ];
-    final byMeaning = _nearest(db, about, limit * 4);
+    final byMeaning = _nearest(
+      db,
+      about,
+      limit * 4,
+      shelves.isEmpty ? '' : 'WHERE passage $chosen',
+    );
     // What both ways find comes first. The ranks count and not the weights,
     // which cannot be compared.
     final weights = <int, double>{};
@@ -520,8 +544,26 @@ class BookIndex implements PassageSource {
     return found;
   }
 
+  /// Puts the books in [shelves] into a table for this search only.
+  static void _choose(Database db, List<String> shelves) {
+    db.execute('CREATE TEMP TABLE chosen (book TEXT PRIMARY KEY)');
+    for (final shelf in shelves) {
+      db.execute(
+        'INSERT OR IGNORE INTO chosen SELECT book FROM files '
+        'WHERE substr(path, 1, ?) = ?',
+        // SQLite counts letters, not halves of them.
+        [shelf.runes.length + 1, '$shelf/'],
+      );
+    }
+  }
+
   /// The passages whose direction is nearest to one of [about].
-  static List<int> _nearest(Database db, List<Direction> about, int limit) {
+  static List<int> _nearest(
+    Database db,
+    List<Direction> about,
+    int limit,
+    String where,
+  ) {
     if (about.isEmpty) return const [];
     final best = <({int id, double near})>[];
     var least = -1.0;
@@ -531,7 +573,9 @@ class BookIndex implements PassageSource {
       if (best.length == limit) least = best.last.near;
     }
 
-    final all = db.prepare('SELECT passage, length, parts FROM meanings');
+    final all = db.prepare(
+      'SELECT passage, length, parts FROM meanings $where',
+    );
     try {
       final rows = all.selectCursor();
       while (rows.moveNext()) {
@@ -580,6 +624,26 @@ class BookIndex implements PassageSource {
       ..sort((a, b) => weights[b]!.compareTo(weights[a]!));
     return terms.take(24).toList();
   }
+}
+
+/// The first folders that divide the books at [paths]: when all are in one,
+/// it says nothing, and the ones within it count.
+List<Shelf> shelvesOf(List<String> paths) {
+  final folders = [for (final path in paths) path.split('/')..removeLast()];
+  if (folders.isEmpty) return const [];
+  var depth = 0;
+  while (folders.every(
+    (own) => own.length > depth && own[depth] == folders.first[depth],
+  )) {
+    depth++;
+  }
+  final counts = <String, int>{};
+  for (final own in folders.where((own) => own.length > depth)) {
+    final path = own.take(depth + 1).join('/');
+    counts[path] = (counts[path] ?? 0) + 1;
+  }
+  final order = [...counts.keys]..sort((a, b) => plain(a).compareTo(plain(b)));
+  return [for (final path in order) (path: path, books: counts[path]!)];
 }
 
 /// How long a passage is, in words.

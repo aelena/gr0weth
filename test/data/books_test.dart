@@ -207,6 +207,25 @@ void main() {
       expect(physics.passage.reference, 'Quantum, page 1 of the PDF');
       expect(await index.search('zzzzz el'), isEmpty);
 
+      // Only in the folders that were chosen.
+      for (final (shelves, count) in const [
+        (['Física'], 0),
+        (['Otra'], 1),
+        (['Física', 'Otra'], 1),
+      ]) {
+        final found = await index.searchAlso(
+          'cortesia en los margenes',
+          const [],
+          shelves: shelves,
+        );
+        expect(found, hasLength(count), reason: '$shelves');
+      }
+      expect(count.shelves, [
+        (path: 'Ensayo', books: 1),
+        (path: 'Física', books: 1),
+        (path: 'Otra', books: 1),
+      ]);
+
       expect((await read()).$2, isEmpty);
       // The same book in another place is not read again.
       File(p.join(books.path, 'Ensayo', 'Montaigne.epub')).deleteSync();
@@ -311,6 +330,14 @@ void main() {
         ..writeAsStringSync('no database at all' * 100);
       expect((await index.count()).books, 0);
     });
+  });
+
+  test('a folder around all the others is no category', () {
+    expect(shelvesOf(['E/Ética/a', 'E/Arte/Siglo XX/b', 'E/c']), [
+      (path: 'E/Arte', books: 1),
+      (path: 'E/Ética', books: 1),
+    ]);
+    expect(shelvesOf(['E/a', 'E/b']), isEmpty);
   });
 
   test('a book has the name that Scholion gives it', () {
