@@ -128,13 +128,7 @@ String cleanMarkdown(
   String text, {
   String? Function(String target)? addressOf,
 }) {
-  // Notes first and from the end, so that the other places stay right.
-  var clean = text;
-  for (final note in marksIn(
-    text,
-  ).where((m) => m.kind == MarkKind.note).toList().reversed) {
-    clean = _without(clean, note.start, note.end);
-  }
+  var clean = withoutNotes(text);
   for (final link in linksIn(clean).reversed) {
     final address = addressOf?.call(link.target);
     clean = clean.replaceRange(
@@ -149,6 +143,17 @@ String cleanMarkdown(
     clean = clean.replaceRange(mark.start, mark.end, mark.words);
   }
   return clean;
+}
+
+/// [text] without the user's notes to themselves.
+String withoutNotes(String text) {
+  // From the end, so that the other places stay right.
+  for (final note in marksIn(text).reversed) {
+    if (note.kind == MarkKind.note) {
+      text = _without(text, note.start, note.end);
+    }
+  }
+  return text;
 }
 
 /// Takes a note out with the room it took. One that was a paragraph of its own

@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only for the assistant, and only when the user asks it. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="gr0weth"
         android:name="${applicationName}"
