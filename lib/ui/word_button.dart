@@ -10,11 +10,14 @@ class WordButton extends StatefulWidget {
     required this.onPressed,
     this.isOn = false,
     this.label,
+    this.style = AppType.action,
   });
 
   final String word;
   final VoidCallback onPressed;
   final bool isOn;
+
+  final TextStyle style;
 
   /// For screen readers, when the word alone says too little.
   final String? label;
@@ -75,7 +78,7 @@ class _WordButtonState extends State<WordButton> {
                 ),
                 child: Text(
                   widget.word,
-                  style: AppType.action.copyWith(color: color),
+                  style: widget.style.copyWith(color: color),
                 ),
               ),
             ),

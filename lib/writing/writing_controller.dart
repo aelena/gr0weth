@@ -58,6 +58,10 @@ class WritingController extends ChangeNotifier {
   var _joins = false;
   var _composes = false;
 
+  /// Another number after every change of the text itself.
+  int get version => _version;
+  var _version = 0;
+
   List<Line> get lines => _lines;
   TextSelection get selection => _selection;
   TextRange get composing => _composing;
@@ -76,6 +80,41 @@ class WritingController extends ChangeNotifier {
     _done.clear();
     _undone.clear();
     notifyListeners();
+  }
+
+  /// Puts a text from elsewhere in place of this one. Only what differs is
+  /// replaced, so the caret stays with its words, and undo brings it back.
+  void takeOver(String value) {
+    final now = text;
+    if (value == now) return;
+    final shorter = now.length < value.length ? now.length : value.length;
+    var start = 0;
+    while (start < shorter &&
+        now.codeUnitAt(start) == value.codeUnitAt(start)) {
+      start++;
+    }
+    var tail = 0;
+    while (tail < shorter - start &&
+        now.codeUnitAt(now.length - 1 - tail) ==
+            value.codeUnitAt(value.length - 1 - tail)) {
+      tail++;
+    }
+    final end = now.length - tail;
+    final added = value.substring(start, value.length - tail);
+    int moved(int at) => at <= start
+        ? at
+        : at >= end
+        ? at + added.length - (end - start)
+        : start + added.length;
+    replace(
+      start,
+      end,
+      added,
+      selection: TextSelection(
+        baseOffset: moved(_selection.baseOffset),
+        extentOffset: moved(_selection.extentOffset),
+      ),
+    );
   }
 
   int startOf(int line) => _starts[line];
@@ -236,6 +275,7 @@ class WritingController extends ChangeNotifier {
   }
 
   void _put(int start, int end, String added) {
+    _version++;
     final (first, last) = (lineAt(start), lineAt(end));
     final whole =
         _lines[first].text.substring(0, start - _starts[first]) +

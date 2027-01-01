@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../design/tokens.dart';
+import '../features/spelling_controller.dart';
 import 'markdown_look.dart';
 import 'writing_controller.dart';
 
@@ -34,6 +35,7 @@ class RenderWriting extends RenderBox {
     required this.focusNode,
     required this.label,
     required this._scaler,
+    required this._spelling,
   });
 
   final ValueListenable<bool> caretShows;
@@ -60,6 +62,18 @@ class RenderWriting extends RenderBox {
 
   ScrollController _scroll;
   set scroll(ScrollController value) => _scroll = value;
+
+  /// Says where the mistakes are in the lines on screen.
+  SpellingController? _spelling;
+  set spelling(SpellingController? value) {
+    if (value == _spelling) return;
+    if (attached) {
+      _spelling?.removeListener(markNeedsPaint);
+      value?.addListener(markNeedsPaint);
+    }
+    _spelling = value;
+    markNeedsPaint();
+  }
 
   TextScaler _scaler;
   set scaler(TextScaler value) {
@@ -89,6 +103,7 @@ class RenderWriting extends RenderBox {
     super.attach(owner);
     _controller.addListener(_changed);
     caretShows.addListener(markNeedsPaint);
+    _spelling?.addListener(markNeedsPaint);
     focusNode.addListener(_changed);
   }
 
@@ -96,6 +111,7 @@ class RenderWriting extends RenderBox {
   void detach() {
     _controller.removeListener(_changed);
     caretShows.removeListener(markNeedsPaint);
+    _spelling?.removeListener(markNeedsPaint);
     focusNode.removeListener(_changed);
     super.detach();
   }
@@ -262,6 +278,41 @@ class RenderWriting extends RenderBox {
     return laid.top + (below ? row.bottom + inside : row.top - inside);
   }
 
+  /// The lines on screen, from the first to the one after the last.
+  (int, int) visibleLines() {
+    if (_laid.isEmpty || !_scroll.hasClients) return (0, 0);
+    final position = _scroll.position;
+    final first = _indexAt(position.pixels - position.viewportDimension / 2);
+    final last = _indexAt(position.pixels + position.viewportDimension);
+    return (first, last + 1);
+  }
+
+  /// A row of dots under each mistake, but not under a word being typed.
+  void _paintMistakes(Canvas canvas, int index, Offset place) {
+    final laid = _laid[index];
+    final mistakes = _spelling?.mistakesIn(laid.line) ?? const [];
+    if (mistakes.isEmpty) return;
+    final caret =
+        _controller.selection.extentOffset - _controller.startOf(index);
+    final paint = Paint()..color = _look.colors.accent;
+    for (final range in mistakes) {
+      if (!laid.isPlain && caret == range.end) continue;
+      final boxes = laid.painter.getBoxesForSelection(
+        TextSelection(baseOffset: range.start, extentOffset: range.end),
+      );
+      for (final box in boxes) {
+        final y = place.dy + box.bottom - WritingMetrics.dot;
+        for (
+          var x = place.dx + box.left + WritingMetrics.dot;
+          x < place.dx + box.right;
+          x += WritingMetrics.dotStep
+        ) {
+          canvas.drawCircle(Offset(x, y), WritingMetrics.dot, paint);
+        }
+      }
+    }
+  }
+
   // ---- Drawing
 
   @override
@@ -283,6 +334,7 @@ class RenderWriting extends RenderBox {
       final laid = _laid[i];
       final place = offset + Offset(0, laid.top);
       laid.painter.paint(canvas, place);
+      _paintMistakes(canvas, i, place);
       final start = _controller.startOf(i);
       final end = _controller.endOf(i);
       if (selection.isCollapsed ||

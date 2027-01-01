@@ -250,10 +250,21 @@ abstract final class WritingMetrics {
   /// Width from which the texts fit beside the column.
   static const double mediumFrom = 880;
   static const double caret = 1.5;
+
+  /// The dots under a mistake: how thick, and from one to the next.
+  static const double dot = 0.9;
+  static const double dotStep = 4;
+
+  /// A list of words over the text, such as the one on a right click.
+  static const double menu = 200;
+  static const double findWidth = 260;
 }
 
 abstract final class Motion {
   static const fade = Duration(milliseconds: 200);
+
+  /// How long typing or scrolling pauses before spelling is looked at.
+  static const spellingRest = Duration(milliseconds: 400);
   static const blink = Duration(milliseconds: 530);
 
   /// [fade], or nothing when the system asks for reduced motion.

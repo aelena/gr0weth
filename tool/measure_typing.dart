@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show FrameTiming;
 
+import 'package:gr0weth/data/spelling.dart';
 import 'package:gr0weth/design/theme.dart';
 import 'package:gr0weth/design/tokens.dart';
 import 'package:gr0weth/writing/writing_area.dart';
@@ -52,6 +53,17 @@ Future<void> main() async {
     },
     length: body.length,
   );
+
+  // The spell checker of Windows, over the same road as in the app.
+  if (Spelling.ofSystem() case final spelling?) {
+    const sentence = 'The reader wieghs the sentence.';
+    final found = await spelling.check('en-US', sentence);
+    report['spelling'] = {
+      'languages': await spelling.languages(),
+      'found': [for (final range in found) range.textInside(sentence)],
+      'better': await spelling.suggest('en-US', 'wieghs'),
+    };
+  }
 
   const pretty = JsonEncoder.withIndent('  ');
   final path = Platform.environment['GR0WETH_REPORT'] ?? 'report.json';

@@ -1,18 +1,40 @@
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
-import '../samples.dart';
+import '../features/spelling_controller.dart';
+import '../features/suggestion.dart';
+import '../features/texts_controller.dart';
 import '../writing/writing_area.dart';
 import '../writing/writing_controller.dart';
+import 'find_line.dart';
 import 'suggestion_margin.dart';
+import 'texts_list.dart';
 import 'word_button.dart';
 
 /// The texts on the left, writing in the middle, the assistant on the right.
 /// Only the writing stays while the user types.
 class WritingScreen extends StatefulWidget {
-  const WritingScreen({super.key, required this.texts, this.blinks = true});
+  const WritingScreen({
+    super.key,
+    required this.texts,
+    this.spelling,
+    this.suggestions = const [],
+    this.onChooseFolder,
+    this.blinks = true,
+  });
 
-  final List<SampleText> texts;
+  final TextsController texts;
+  final SpellingController? spelling;
+
+  /// Empty until the assistant of Milestone 3.
+  final List<Suggestion> suggestions;
+
+  /// Null where the system has no folders to choose from.
+  final Future<void> Function()? onChooseFolder;
   final bool blinks;
 
   @override
@@ -20,91 +42,223 @@ class WritingScreen extends StatefulWidget {
 }
 
 class _WritingScreenState extends State<WritingScreen> {
-  late final _written = [
-    for (final text in widget.texts) WritingController(text.body),
-  ];
   final _focus = FocusNode(debugLabel: 'writing');
+  final _findFocus = FocusNode(debugLabel: 'find');
+  final _searchFocus = FocusNode(debugLabel: 'search');
   final _scroll = ScrollController();
-  var _chosen = 0;
+  late final AppLifecycleListener _life;
+
   var _showsTexts = true;
   var _showsMargin = true;
 
+  /// In a narrow window the list takes the place of the text.
+  var _showsListOnly = false;
+  var _isNaming = false;
+  var _finds = false;
+  var _findsFirst = '';
+
   /// Whether everything but the text is out of sight.
   final _isQuiet = ValueNotifier(false);
-  late int _length = _text.length;
+  TextEntry? _shown;
+  int? _version;
 
-  WritingController get _text => _written[_chosen];
+  TextsController get _texts => widget.texts;
+  WritingController? get _text => _texts.open?.writing;
 
   @override
   void initState() {
     super.initState();
-    for (final text in _written) {
-      text.addListener(_typed);
-    }
+    _life = AppLifecycleListener(
+      onResume: _texts.look,
+      onInactive: _texts.flush,
+      onExitRequested: () async {
+        await _texts.flush();
+        return AppExitResponse.exit;
+      },
+    );
+    _texts.addListener(_textsChanged);
+    _textsChanged();
   }
 
   @override
   void dispose() {
-    for (final text in _written) {
-      text.dispose();
-    }
+    _life.dispose();
+    _texts.removeListener(_textsChanged);
+    _shown?.writing?.removeListener(_typed);
     _focus.dispose();
+    _findFocus.dispose();
+    _searchFocus.dispose();
     _scroll.dispose();
     _isQuiet.dispose();
     super.dispose();
   }
 
-  void _typed() {
-    if (_text.length == _length) return;
-    _length = _text.length;
-    _isQuiet.value = true;
+  void _textsChanged() {
+    final open = _texts.open;
+    if (open == _shown) return;
+    _shown?.writing?.removeListener(_typed);
+    _shown = open;
+    _version = _text?.version;
+    _text?.addListener(_typed);
+    _finds = false;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (open != null) _focus.requestFocus();
   }
 
-  void _choose(int index) {
-    setState(() => _chosen = index);
-    _length = _text.length;
-    if (_scroll.hasClients) _scroll.jumpTo(0);
+  void _typed() {
+    if (_text!.version == _version) return;
+    _version = _text!.version;
+    if (_focus.hasFocus) _isQuiet.value = true;
+  }
+
+  // ---- What the words and keys do
+
+  void _choose(TextEntry entry) {
+    final words = _texts.words.trim();
+    _texts.choose(entry);
+    setState(() {
+      _showsListOnly = false;
+      // A text found by its words opens at them.
+      _finds = words.isNotEmpty;
+      _findsFirst = words;
+    });
     _focus.requestFocus();
   }
 
+  void _new() {
+    if (_texts.folder == null) return;
+    setState(() {
+      _showsTexts = true;
+      _showsListOnly = true;
+      _isNaming = true;
+    });
+    _isQuiet.value = false;
+  }
+
+  void _find() {
+    if (_text == null) return;
+    final selection = _text!.selection;
+    final words = _text!.textIn(selection.start, selection.end);
+    setState(() {
+      _finds = true;
+      _showsListOnly = false;
+      _findsFirst = words.contains('\n') ? '' : words;
+    });
+    _findFocus.requestFocus();
+  }
+
+  void _search() {
+    setState(() {
+      _showsTexts = true;
+      _showsListOnly = true;
+    });
+    _isQuiet.value = false;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _searchFocus.requestFocus(),
+    );
+  }
+
+  void _closeFind() {
+    setState(() => _finds = false);
+    _focus.requestFocus();
+  }
+
+  static SingleActivator _key(LogicalKeyboardKey key, {bool shift = false}) {
+    final isApple =
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    return SingleActivator(key, control: !isApple, meta: isApple, shift: shift);
+  }
+
+  // ---- The screen
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: MouseRegion(
-      onHover: (_) => _isQuiet.value = false,
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) => _layout(constraints.maxWidth),
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      _key(LogicalKeyboardKey.keyN): _new,
+      _key(LogicalKeyboardKey.keyF): _find,
+      _key(LogicalKeyboardKey.keyF, shift: true): _search,
+      _key(LogicalKeyboardKey.keyS): _texts.flush,
+    },
+    child: Scaffold(
+      body: MouseRegion(
+        onHover: (_) => _isQuiet.value = false,
+        child: SafeArea(
+          child: ListenableBuilder(
+            listenable: _texts,
+            builder: (context, _) => _texts.folder == null
+                ? _noFolder()
+                : LayoutBuilder(
+                    builder: (context, constraints) =>
+                        _layout(constraints.maxWidth),
+                  ),
+          ),
         ),
       ),
+    ),
+  );
+
+  Widget _noFolder() => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Your texts are files in a folder of yours.',
+          style: AppType.bodyItalic.copyWith(
+            color: AppColors.of(context).inkSoft,
+          ),
+        ),
+        const SizedBox(height: Space.s),
+        if (widget.onChooseFolder case final choose?)
+          WordButton('choose folder', onPressed: choose),
+      ],
     ),
   );
 
   Widget _layout(double width) {
     final isWide = width >= WritingMetrics.wideFrom;
     final isMedium = width >= WritingMetrics.mediumFrom;
+    final hasMargin = widget.suggestions.isNotEmpty;
     // In a narrow window one side takes the place of the other.
-    final showsMargin = _showsMargin && isMedium && _hasSuggestions;
+    final showsMargin = _showsMargin && isMedium && hasMargin;
     final showsTexts = _showsTexts && (isWide || (isMedium && !showsMargin));
+    final showsListOnly = !isMedium && (_showsListOnly || _text == null);
     return Column(
       children: [
         _Quiet(
           isQuiet: _isQuiet,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(Space.xl, Space.m, Space.xl, 0),
+            padding: EdgeInsets.fromLTRB(
+              isMedium ? Space.xl : Space.l,
+              Space.m,
+              isMedium ? Space.xl : Space.l,
+              0,
+            ),
             child: Row(
               children: [
-                if (isMedium)
-                  WordButton(
-                    'texts',
-                    isOn: showsTexts,
-                    label: 'Show the list of texts',
-                    onPressed: () => setState(() {
-                      _showsTexts = !showsTexts;
-                      if (!isWide && _showsTexts) _showsMargin = false;
-                    }),
-                  ),
+                WordButton(
+                  'texts',
+                  isOn: showsTexts || showsListOnly,
+                  label: 'Show the list of texts',
+                  onPressed: () => setState(() {
+                    if (!isMedium) {
+                      _showsListOnly = !showsListOnly;
+                      return;
+                    }
+                    _showsTexts = !showsTexts;
+                    if (!isWide && _showsTexts) _showsMargin = false;
+                  }),
+                ),
                 const Spacer(),
-                if (isMedium && _hasSuggestions)
+                if (_text != null && !showsListOnly)
+                  WordButton(
+                    'find',
+                    isOn: _finds,
+                    label: 'Find in this text',
+                    onPressed: _finds ? _closeFind : _find,
+                  ),
+                if (isMedium && hasMargin) ...[
+                  const SizedBox(width: Space.l),
                   WordButton(
                     'margin',
                     isOn: showsMargin,
@@ -112,22 +266,46 @@ class _WritingScreenState extends State<WritingScreen> {
                     onPressed: () =>
                         setState(() => _showsMargin = !showsMargin),
                   ),
+                ],
               ],
             ),
           ),
         ),
+        if (_texts.notice case final notice?) _notice(notice),
         Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (showsListOnly)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: Space.l),
+                    child: _list(Space.l),
+                  ),
+                ),
               if (isWide || showsTexts)
                 SizedBox(
                   width: WritingMetrics.texts + Space.xl,
                   child: showsTexts
-                      ? _Quiet(isQuiet: _isQuiet, child: _texts())
+                      ? _Quiet(isQuiet: _isQuiet, child: _list())
                       : null,
                 ),
-              Expanded(child: _writing(isMedium ? Space.xl : Space.l)),
+              if (!showsListOnly)
+                Expanded(
+                  child: Column(
+                    children: [
+                      if (_finds && _text != null)
+                        FindLine(
+                          key: ValueKey((_shown, _findsFirst)),
+                          text: _text!,
+                          focusNode: _findFocus,
+                          words: _findsFirst,
+                          onClose: _closeFind,
+                        ),
+                      Expanded(child: _writing(isMedium ? Space.xl : Space.l)),
+                    ],
+                  ),
+                ),
               if (isWide || showsMargin)
                 SizedBox(
                   width: WritingMetrics.margin + Space.xl,
@@ -135,8 +313,7 @@ class _WritingScreenState extends State<WritingScreen> {
                       ? _Quiet(
                           isQuiet: _isQuiet,
                           child: SuggestionMargin(
-                            key: ValueKey(_chosen),
-                            suggestions: widget.texts[_chosen].suggestions,
+                            suggestions: widget.suggestions,
                           ),
                         )
                       : null,
@@ -144,37 +321,73 @@ class _WritingScreenState extends State<WritingScreen> {
             ],
           ),
         ),
-        _Quiet(
-          isQuiet: _isQuiet,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.m),
-            child: ListenableBuilder(
-              listenable: _text,
-              builder: (context, _) => Text(
-                '${_text.words} words',
-                style: AppType.mono.copyWith(
-                  color: AppColors.of(context).inkFaint,
-                ),
-              ),
-            ),
-          ),
-        ),
+        if (!showsListOnly) _Quiet(isQuiet: _isQuiet, child: _foot()),
       ],
     );
   }
 
-  bool get _hasSuggestions => widget.texts[_chosen].suggestions.isNotEmpty;
+  Widget _notice(String notice) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: Space.l),
+    child: Semantics(
+      liveRegion: true,
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: Space.l,
+        children: [
+          Text(
+            notice,
+            style: AppType.body.copyWith(color: AppColors.of(context).accent),
+          ),
+          WordButton('dismiss', onPressed: _texts.dismissNotice),
+        ],
+      ),
+    ),
+  );
+
+  Widget _list([double left = Space.xl]) => TextsList(
+    left: left,
+    texts: _texts,
+    searchFocus: _searchFocus,
+    isNaming: _isNaming,
+    onNaming: (on) => setState(() => _isNaming = on),
+    onChosen: _choose,
+    onChooseFolder: widget.onChooseFolder,
+  );
+
+  Widget _foot() {
+    final text = _text;
+    if (text == null) return const SizedBox.shrink();
+    final spelling = widget.spelling;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.m),
+      child: ListenableBuilder(
+        listenable: Listenable.merge([text, spelling]),
+        builder: (context, _) => Text(
+          [
+            '${text.words} words',
+            if (spelling != null && spelling.isSure)
+              spelling.language ?? 'no dictionary for this language',
+          ].join(' · '),
+          style: AppType.mono.copyWith(color: AppColors.of(context).inkFaint),
+        ),
+      ),
+    );
+  }
 
   Widget _writing(double side) => LayoutBuilder(
     builder: (context, constraints) {
+      final text = _text;
+      if (text == null) return const SizedBox.shrink();
       // The sides belong to the text, so that the wheel scrolls it there too.
       final free = (constraints.maxWidth - WritingMetrics.column) / 2;
       return WritingArea(
-        controller: _text,
+        controller: text,
         focusNode: _focus,
         scrollController: _scroll,
-        label: widget.texts[_chosen].title,
+        label: _texts.open!.title,
         blinks: widget.blinks,
+        spelling: widget.spelling,
         padding: EdgeInsets.fromLTRB(
           free < side ? side : free,
           Space.xl,
@@ -183,57 +396,6 @@ class _WritingScreenState extends State<WritingScreen> {
         ),
       );
     },
-  );
-
-  Widget _texts() {
-    final colors = AppColors.of(context);
-    return Semantics(
-      label: 'Texts',
-      container: true,
-      explicitChildNodes: true,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, 0, Space.xl),
-        children: [
-          for (final (i, text) in widget.texts.indexed)
-            _TextEntry(
-              title: text.title,
-              isChosen: i == _chosen,
-              color: i == _chosen ? colors.accent : colors.inkSoft,
-              onPressed: () => _choose(i),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TextEntry extends StatelessWidget {
-  const _TextEntry({
-    required this.title,
-    required this.isChosen,
-    required this.color,
-    required this.onPressed,
-  });
-
-  final String title;
-  final bool isChosen;
-  final Color color;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    selected: isChosen,
-    child: InkWell(
-      onTap: onPressed,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: Targets.listWord),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: Space.s),
-          child: Text(title, style: AppType.body.copyWith(color: color)),
-        ),
-      ),
-    ),
   );
 }
 
