@@ -11,7 +11,10 @@ abstract interface class Secrets {
 class SystemSecrets implements Secrets {
   const SystemSecrets();
 
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(
+    // The other keychain wants an app signed by a paying developer.
+    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+  );
 
   @override
   Future<String?> read(String name) => _storage.read(key: name);

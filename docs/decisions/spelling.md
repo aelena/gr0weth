@@ -10,7 +10,7 @@
 
 **Limit.** It only knows the languages installed in Windows. The test machine has no Spanish, so Spanish was not tried. When the language of a text is missing, the app says `no dictionary for this language` and marks nothing. It is added in the language settings of Windows.
 
-**Elsewhere.** macOS and iOS have a spell checker of their own, and Flutter's service covers Android and iOS.
+**Elsewhere.** macOS, iPad and iPhone use the spell checker of Apple in the same way. Android has none in the app yet.
 
 **`correct`** stays as the assistant's word for grammar and punctuation, which this does not check.
 
