@@ -5,12 +5,12 @@ One at a time. Each ends with something the owner can install and use on Windows
 ## M0. Foundations and risk checks
 Flutter project, CI, Scholion's design, and the writing screen with sample texts.
 
-- [ ] No visible delay when typing in a text of 50,000 words
-- [ ] How spelling is checked on Windows is decided and written down
+- [x] No visible delay when typing in a text of 50,000 words ([2 ms a letter](decisions/long-texts.md))
+- [x] How spelling is checked on Windows is [decided](decisions/spelling.md)
 - [ ] The owner has approved the writing screen in light and dark
 
 ## M1. Writing
-Folder of texts, editor, automatic saving, undo, search.
+Folder of texts, editor, automatic saving, undo, search, spelling on Windows.
 
 - [ ] Killing the app loses the last few seconds at most
 - [ ] A file changed by another program is never overwritten without notice

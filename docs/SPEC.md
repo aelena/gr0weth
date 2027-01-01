@@ -83,14 +83,14 @@ The assistant asks one interface and does not know what is behind it:
     features    texts (marks, links, search), assistant, sources
     data        folder of .md files -> SQLite index, which can be rebuilt
 
-Scholion's tokens, theme and live Markdown are copied at first. Once both apps use them unchanged, they move to a shared package.
+Scholion's tokens, theme and live Markdown are copied at first. The editor itself is our own, for long texts. Once both apps use them unchanged, they move to a shared package.
 
 ## 7. Risks to test first
 
 | Risk | What is known | If it fails |
 |---|---|---|
-| Long texts | Scholion's live Markdown goes through the whole text on each change. It was made for notes | Recompute only changed paragraphs, or edit by blocks |
-| Spelling on Windows | Flutter's own service [supports Android and iOS only](https://api.flutter.dev/flutter/services/DefaultSpellCheckService-class.html) | A bundled dictionary, or leave it to `correct` |
+| Long texts | **Settled**: [an editor of our own](decisions/long-texts.md) | |
+| Spelling on Windows | **Settled**: [the spell checker of Windows](decisions/spelling.md) | |
 | Folders on the iPad | Access to outside folders is limited | A folder of the app's own, with import and export |
 
 ## 8. Quality
@@ -101,7 +101,6 @@ Full keyboard use on Windows, text contrast of at least 4.5:1, layout holds at 2
 
 | Question | Proposal |
 |---|---|
-| Marks for revising, checking and notes | Section 2 |
 | Where kept suggestions live | `title.notes.md` beside the text |
 | Language of the interface | English, as in Scholion |
 | Final name and application ID | Before the first release |

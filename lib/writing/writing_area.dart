@@ -1,0 +1,679 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../design/tokens.dart';
+import 'markdown_look.dart';
+import 'render_writing.dart';
+import 'writing_controller.dart';
+
+/// Where a text is written. It lays out one paragraph at a time, because a
+/// [TextField] does the whole text again for every letter: see
+/// docs/decisions/long-texts.md.
+class WritingArea extends StatefulWidget {
+  const WritingArea({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.label,
+    this.scrollController,
+    this.padding = EdgeInsets.zero,
+    this.blinks = true,
+  });
+
+  final WritingController controller;
+  final FocusNode focusNode;
+
+  /// What a screen reader calls it.
+  final String label;
+  final ScrollController? scrollController;
+  final EdgeInsets padding;
+
+  /// Off in tests that draw pictures.
+  final bool blinks;
+
+  @override
+  State<WritingArea> createState() => _WritingAreaState();
+}
+
+class _WritingAreaState extends State<WritingArea> with TextInputClient {
+  final _page = GlobalKey();
+  late final _ownScroll = ScrollController();
+  TextInputConnection? _input;
+
+  /// What the system's keyboard knows: the lines around the caret, not the
+  /// whole text, which would cost more with every page.
+  TextEditingValue _sent = TextEditingValue.empty;
+  int _sentFrom = 0;
+
+  Timer? _blink;
+  final _caretShows = ValueNotifier(false);
+
+  /// Where the caret wants to be while it moves up and down.
+  double? _goalX;
+  bool _moving = false;
+  TextSelection? _dragFrom;
+  var _taps = 1;
+
+  WritingController get _text => widget.controller;
+  ScrollController get _scroll => widget.scrollController ?? _ownScroll;
+  RenderWriting get _render =>
+      _page.currentContext!.findRenderObject()! as RenderWriting;
+
+  @override
+  void initState() {
+    super.initState();
+    _text.addListener(_changed);
+    widget.focusNode.addListener(_focusChanged);
+  }
+
+  @override
+  void didUpdateWidget(WritingArea old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_changed);
+      _text.addListener(_changed);
+      _tellKeyboard();
+    }
+    if (old.focusNode != widget.focusNode) {
+      old.focusNode.removeListener(_focusChanged);
+      widget.focusNode.addListener(_focusChanged);
+      _focusChanged();
+    }
+  }
+
+  @override
+  void dispose() {
+    _text.removeListener(_changed);
+    widget.focusNode.removeListener(_focusChanged);
+    _blink?.cancel();
+    _input?.close();
+    _caretShows.dispose();
+    _ownScroll.dispose();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!_moving) _goalX = null;
+    _tellKeyboard();
+    _restartBlink();
+    _showCaret();
+  }
+
+  // ---- Focus and the caret
+
+  void _focusChanged() {
+    if (widget.focusNode.hasFocus) {
+      _attach();
+    } else {
+      _input?.close();
+      _input = null;
+      if (!_text.composing.isCollapsed) _text.select(_text.selection);
+    }
+    _restartBlink();
+  }
+
+  void _restartBlink() {
+    _blink?.cancel();
+    _caretShows.value = widget.focusNode.hasFocus;
+    if (!widget.focusNode.hasFocus || !widget.blinks) return;
+    _blink = Timer.periodic(
+      Motion.blink,
+      (_) => _caretShows.value = !_caretShows.value,
+    );
+  }
+
+  void _showCaret() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final caret = _render.caretRect(_text.selection.extentOffset);
+      final position = _scroll.position;
+      final top = caret.top + widget.padding.top;
+      final bottom = caret.bottom + widget.padding.top;
+      const room = Space.xxl;
+      if (top - room < position.pixels) {
+        _scroll.jumpTo(math.max(0, top - room));
+      } else if (bottom + room > position.pixels + position.viewportDimension) {
+        _scroll.jumpTo(
+          math.min(
+            position.maxScrollExtent,
+            bottom + room - position.viewportDimension,
+          ),
+        );
+      }
+      _tellPlace();
+    });
+  }
+
+  // ---- The system's keyboard
+
+  void _attach() {
+    if (_input?.attached ?? false) return;
+    _input = TextInput.attach(
+      this,
+      TextInputConfiguration(
+        viewId: View.of(context).viewId,
+        inputType: TextInputType.multiline,
+        inputAction: TextInputAction.newline,
+        textCapitalization: TextCapitalization.sentences,
+        keyboardAppearance: Theme.of(context).brightness,
+      ),
+    );
+    _sent = TextEditingValue.empty;
+    _tellKeyboard(always: true);
+    _input!.show();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tellPlace());
+  }
+
+  /// The lines of the selection, and the one before, so that a phone's keyboard
+  /// can delete backwards over the start of a line.
+  (int, TextEditingValue) _window() {
+    final selection = _text.selection;
+    final first = math.max(0, _text.lineAt(selection.start) - 1);
+    final last = _text.lineAt(selection.end);
+    final from = _text.startOf(first);
+    final composing = _text.composing;
+    return (
+      from,
+      TextEditingValue(
+        text: _text.textIn(from, _text.endOf(last)),
+        selection: TextSelection(
+          baseOffset: selection.baseOffset - from,
+          extentOffset: selection.extentOffset - from,
+        ),
+        composing: composing.isValid
+            ? TextRange(
+                start: composing.start - from,
+                end: composing.end - from,
+              )
+            : TextRange.empty,
+      ),
+    );
+  }
+
+  void _tellKeyboard({bool always = false}) {
+    if (!(_input?.attached ?? false)) return;
+    final (from, value) = _window();
+    _sentFrom = from;
+    if (value == _sent && !always) return;
+    _sent = value;
+    _input!.setEditingState(value);
+  }
+
+  /// Where the caret is, so that an input method opens beside it.
+  void _tellPlace() {
+    if (!mounted || !(_input?.attached ?? false)) return;
+    final render = _render;
+    final caret = render.caretRect(_text.selection.extentOffset);
+    _input!
+      ..setEditableSizeAndTransform(render.size, render.getTransformTo(null))
+      ..setCaretRect(caret)
+      ..setComposingRect(caret);
+  }
+
+  @override
+  TextEditingValue get currentTextEditingValue => _sent;
+
+  @override
+  AutofillScope? get currentAutofillScope => null;
+
+  @override
+  void updateEditingValue(TextEditingValue value) {
+    final old = _sent;
+    final from = _sentFrom;
+    _sent = value;
+    TextRange shifted(TextRange range) => range.isValid
+        ? TextRange(start: range.start + from, end: range.end + from)
+        : TextRange.empty;
+    final selection = value.selection.isValid
+        ? TextSelection(
+            baseOffset: value.selection.baseOffset + from,
+            extentOffset: value.selection.extentOffset + from,
+          )
+        : _text.selection;
+    if (value.text == old.text) {
+      _text.select(selection, composing: shifted(value.composing));
+      return;
+    }
+    final shorter = math.min(old.text.length, value.text.length);
+    // What is the same before the caret has not changed, even when the letter
+    // typed is the same as the one after it.
+    final most = value.selection.isValid
+        ? math.min(
+            shorter,
+            math.min(value.selection.start, old.selection.start),
+          )
+        : shorter;
+    var start = 0;
+    while (start < most && old.text[start] == value.text[start]) {
+      start++;
+    }
+    var tail = 0;
+    while (tail < shorter - start &&
+        old.text[old.text.length - 1 - tail] ==
+            value.text[value.text.length - 1 - tail]) {
+      tail++;
+    }
+    final added = value.text.substring(start, value.text.length - tail);
+    final (first, last) = (from + start, from + old.text.length - tail);
+    if (added == '\n') {
+      _text
+        ..select(TextSelection(baseOffset: first, extentOffset: last))
+        ..newLine();
+      return;
+    }
+    _text.replace(
+      first,
+      last,
+      added,
+      selection: selection,
+      composing: shifted(value.composing),
+    );
+  }
+
+  @override
+  void performAction(TextInputAction action) {}
+
+  @override
+  void performPrivateCommand(String action, Map<String, dynamic> data) {}
+
+  @override
+  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+
+  @override
+  void showAutocorrectionPromptRect(int start, int end) {}
+
+  @override
+  void connectionClosed() {
+    _input?.connectionClosedReceived();
+    _input = null;
+    widget.focusNode.unfocus();
+  }
+
+  /// How macOS says which key was pressed.
+  @override
+  void performSelector(String selectorName) {
+    final intent = intentForMacOSSelector(selectorName);
+    final context = primaryFocus?.context;
+    if (intent != null && context != null) Actions.invoke(context, intent);
+  }
+
+  // ---- Keys
+
+  void _moveTo(int offset, {required bool collapse, bool keepsGoal = false}) {
+    _moving = keepsGoal;
+    _text.select(
+      collapse
+          ? TextSelection.collapsed(offset: offset)
+          : TextSelection(
+              baseOffset: _text.selection.baseOffset,
+              extentOffset: offset,
+            ),
+    );
+    _moving = false;
+  }
+
+  int _letter(int at, {required bool forward}) {
+    final line = _text.lineAt(at);
+    final from = _text.startOf(line);
+    if (forward) {
+      final after = _text.textIn(at, _text.endOf(line));
+      if (after.isEmpty) return math.min(at + 1, _text.length);
+      return at + after.characters.first.length;
+    }
+    final before = _text.textIn(from, at);
+    if (before.isEmpty) return math.max(at - 1, 0);
+    return at - before.characters.last.length;
+  }
+
+  static final _wordOrSigns = RegExp(
+    r"[\p{L}\p{N}_'’]+|[^\p{L}\p{N}_'’\s]+",
+    unicode: true,
+  );
+
+  /// The start of the word before [at], or the end of the one after.
+  int _word(int at, {required bool forward}) {
+    final line = _text.lineAt(at);
+    final from = _text.startOf(line);
+    final words = _wordOrSigns.allMatches(_text.lines[line].text);
+    if (forward) {
+      for (final word in words) {
+        if (from + word.end > at) return from + word.end;
+      }
+      final end = _text.endOf(line);
+      return at < end ? end : math.min(at + 1, _text.length);
+    }
+    for (final word in words.toList().reversed) {
+      if (from + word.start < at) return from + word.start;
+    }
+    return at > from ? from : math.max(at - 1, 0);
+  }
+
+  void _vertically(
+    double Function(Rect caret) target, {
+    required bool collapse,
+  }) {
+    final at = _text.selection.extentOffset;
+    final caret = _render.caretRect(at);
+    final x = _goalX ?? caret.left;
+    final y = target(caret);
+    final offset = y < 0
+        ? 0
+        : y > _render.size.height
+        ? _text.length
+        : _render.offsetAt(Offset(x, y));
+    _moveTo(offset, collapse: collapse, keepsGoal: true);
+    _goalX = x;
+  }
+
+  void _byLetter(ExtendSelectionByCharacterIntent intent) {
+    final selection = _text.selection;
+    // An arrow leaves a selection at the side it points to.
+    final to = intent.collapseSelection && !selection.isCollapsed
+        ? (intent.forward ? selection.end : selection.start)
+        : _letter(selection.extentOffset, forward: intent.forward);
+    _moveTo(to, collapse: intent.collapseSelection);
+  }
+
+  void _delete(int Function(int at) edge) {
+    final selection = _text.selection;
+    if (!selection.isCollapsed) return _text.replaceSelection('');
+    final (at, to) = (selection.start, edge(selection.start));
+    if (at != to) _text.replace(math.min(at, to), math.max(at, to), '');
+  }
+
+  void _copy({required bool cuts}) {
+    final selection = _text.selection;
+    if (selection.isCollapsed) return;
+    Clipboard.setData(
+      ClipboardData(text: _text.textIn(selection.start, selection.end)),
+    );
+    if (cuts) _text.replaceSelection('');
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (data?.text case final text? when mounted) _text.replaceSelection(text);
+  }
+
+  static CallbackAction<T> _on<T extends Intent>(void Function(T) act) =>
+      CallbackAction<T>(
+        onInvoke: (intent) {
+          act(intent);
+          return null;
+        },
+      );
+
+  late final _actions = <Type, Action<Intent>>{
+    DeleteCharacterIntent: _on<DeleteCharacterIntent>(
+      (i) => _delete((at) => _letter(at, forward: i.forward)),
+    ),
+    DeleteToNextWordBoundaryIntent: _on<DeleteToNextWordBoundaryIntent>(
+      (i) => _delete((at) => _word(at, forward: i.forward)),
+    ),
+    DeleteToLineBreakIntent: _on<DeleteToLineBreakIntent>(
+      (i) => _delete((at) => _render.rowEdge(at, end: i.forward)),
+    ),
+    ExtendSelectionByCharacterIntent: _on<ExtendSelectionByCharacterIntent>(
+      _byLetter,
+    ),
+    ExtendSelectionToNextWordBoundaryIntent:
+        _on<ExtendSelectionToNextWordBoundaryIntent>(
+          (i) => _moveTo(
+            _word(_text.selection.extentOffset, forward: i.forward),
+            collapse: i.collapseSelection,
+          ),
+        ),
+    ExtendSelectionToNextWordBoundaryOrCaretLocationIntent:
+        _on<ExtendSelectionToNextWordBoundaryOrCaretLocationIntent>(
+          (i) => _moveTo(
+            _word(_text.selection.extentOffset, forward: i.forward),
+            collapse: i.collapseSelection,
+          ),
+        ),
+    ExtendSelectionToLineBreakIntent: _on<ExtendSelectionToLineBreakIntent>(
+      (i) => _moveTo(
+        _render.rowEdge(_text.selection.extentOffset, end: i.forward),
+        collapse: i.collapseSelection,
+      ),
+    ),
+    ExpandSelectionToLineBreakIntent: _on<ExpandSelectionToLineBreakIntent>(
+      (i) => _moveTo(
+        _render.rowEdge(_text.selection.extentOffset, end: i.forward),
+        collapse: false,
+      ),
+    ),
+    ExtendSelectionToDocumentBoundaryIntent:
+        _on<ExtendSelectionToDocumentBoundaryIntent>(
+          (i) => _moveTo(
+            i.forward ? _text.length : 0,
+            collapse: i.collapseSelection,
+          ),
+        ),
+    ExpandSelectionToDocumentBoundaryIntent:
+        _on<ExpandSelectionToDocumentBoundaryIntent>(
+          (i) => _moveTo(i.forward ? _text.length : 0, collapse: false),
+        ),
+    ExtendSelectionVerticallyToAdjacentLineIntent:
+        _on<ExtendSelectionVerticallyToAdjacentLineIntent>(
+          (i) => _vertically(
+            (caret) => _render.rowBeside(
+              _text.selection.extentOffset,
+              below: i.forward,
+            ),
+            collapse: i.collapseSelection,
+          ),
+        ),
+    ExtendSelectionVerticallyToAdjacentPageIntent:
+        _on<ExtendSelectionVerticallyToAdjacentPageIntent>((i) {
+          final page = _scroll.position.viewportDimension - Space.xxl;
+          _vertically(
+            (caret) => caret.center.dy + (i.forward ? page : -page),
+            collapse: i.collapseSelection,
+          );
+        }),
+    SelectAllTextIntent: _on<SelectAllTextIntent>(
+      (_) => _text.select(
+        TextSelection(baseOffset: 0, extentOffset: _text.length),
+      ),
+    ),
+    CopySelectionTextIntent: _on<CopySelectionTextIntent>(
+      (i) => _copy(cuts: i.collapseSelection),
+    ),
+    PasteTextIntent: _on<PasteTextIntent>((_) => _paste()),
+    UndoTextIntent: _on<UndoTextIntent>((_) => _text.undo()),
+    RedoTextIntent: _on<RedoTextIntent>((_) => _text.redo()),
+    _MarkIntent: _on<_MarkIntent>((i) => _text.toggleMark(i.sign)),
+  };
+
+  static final _shortcuts = <ShortcutActivator, Intent>{
+    for (final (key, sign) in const [
+      (LogicalKeyboardKey.keyB, '**'),
+      (LogicalKeyboardKey.keyI, '*'),
+    ])
+      if (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.iOS)
+        SingleActivator(key, meta: true): _MarkIntent(sign)
+      else
+        SingleActivator(key, control: true): _MarkIntent(sign),
+  };
+
+  // ---- Mouse and fingers
+
+  TextSelection _around(int offset) {
+    if (_taps == 1) return TextSelection.collapsed(offset: offset);
+    final line = _text.lineAt(offset);
+    final from = _text.startOf(line);
+    if (_taps == 2) {
+      for (final word in _wordOrSigns.allMatches(_text.lines[line].text)) {
+        if (from + word.start <= offset && from + word.end >= offset) {
+          return TextSelection(
+            baseOffset: from + word.start,
+            extentOffset: from + word.end,
+          );
+        }
+      }
+      return TextSelection.collapsed(offset: offset);
+    }
+    return TextSelection(baseOffset: from, extentOffset: _text.endOf(line));
+  }
+
+  void _pressed(TapDragDownDetails details) {
+    widget.focusNode.requestFocus();
+    _attachAgain();
+    _taps = (details.consecutiveTapCount - 1) % 3 + 1;
+    final offset = _render.offsetAt(
+      _render.globalToLocal(details.globalPosition),
+    );
+    if (_taps == 1 && HardwareKeyboard.instance.isShiftPressed) {
+      _dragFrom = TextSelection.collapsed(offset: _text.selection.baseOffset);
+      _moveTo(offset, collapse: false);
+      return;
+    }
+    _dragFrom = _around(offset);
+    _text.select(_dragFrom!);
+  }
+
+  /// A phone's keyboard can be closed while the text keeps the focus.
+  void _attachAgain() {
+    if (!widget.focusNode.hasFocus) return;
+    _attach();
+    _input?.show();
+  }
+
+  void _dragged(TapDragUpdateDetails details) {
+    final from = _dragFrom;
+    if (from == null) return;
+    final to = _around(
+      _render.offsetAt(_render.globalToLocal(details.globalPosition)),
+    );
+    _text.select(
+      to.start < from.start
+          ? TextSelection(baseOffset: from.end, extentOffset: to.start)
+          : TextSelection(
+              baseOffset: from.start,
+              extentOffset: math.max(from.end, to.end),
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Actions(
+      actions: _actions,
+      child: Shortcuts(
+        shortcuts: _shortcuts,
+        child: Focus(
+          focusNode: widget.focusNode,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.text,
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: {
+                TapAndPanGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                      TapAndPanGestureRecognizer
+                    >(
+                      () => TapAndPanGestureRecognizer(
+                        supportedDevices: const {
+                          PointerDeviceKind.mouse,
+                          PointerDeviceKind.trackpad,
+                        },
+                      ),
+                      (it) => it
+                        ..dragStartBehavior = DragStartBehavior.down
+                        ..onTapDown = _pressed
+                        ..onDragUpdate = _dragged,
+                    ),
+                // A finger that moves scrolls, and one that rests writes.
+                TapGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                      () => TapGestureRecognizer(
+                        supportedDevices: const {
+                          PointerDeviceKind.touch,
+                          PointerDeviceKind.stylus,
+                        },
+                      ),
+                      (it) => it.onTapUp = (details) {
+                        widget.focusNode.requestFocus();
+                        _attachAgain();
+                        _moveTo(
+                          _render.offsetAt(
+                            _render.globalToLocal(details.globalPosition),
+                          ),
+                          collapse: true,
+                        );
+                      },
+                    ),
+              },
+              child: SingleChildScrollView(
+                controller: _scroll,
+                padding: widget.padding,
+                child: _Page(
+                  key: _page,
+                  controller: _text,
+                  look: MarkdownLook(colors),
+                  scroll: _scroll,
+                  caretShows: _caretShows,
+                  focusNode: widget.focusNode,
+                  label: widget.label,
+                  scaler: MediaQuery.textScalerOf(context),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkIntent extends Intent {
+  const _MarkIntent(this.sign);
+
+  final String sign;
+}
+
+class _Page extends LeafRenderObjectWidget {
+  const _Page({
+    super.key,
+    required this.controller,
+    required this.look,
+    required this.scroll,
+    required this.caretShows,
+    required this.focusNode,
+    required this.label,
+    required this.scaler,
+  });
+
+  final WritingController controller;
+  final MarkdownLook look;
+  final ScrollController scroll;
+  final ValueListenable<bool> caretShows;
+  final FocusNode focusNode;
+  final String label;
+  final TextScaler scaler;
+
+  @override
+  RenderWriting createRenderObject(BuildContext context) => RenderWriting(
+    controller: controller,
+    look: look,
+    scroll: scroll,
+    caretShows: caretShows,
+    focusNode: focusNode,
+    label: label,
+    scaler: scaler,
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, RenderWriting render) => render
+    ..controller = controller
+    ..look = look
+    ..scroll = scroll
+    ..scaler = scaler;
+}
