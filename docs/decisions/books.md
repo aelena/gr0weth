@@ -46,4 +46,5 @@
 ## Stage 5: opening the passage
 
 - **A link names the place:** `page` for a PDF, counted in the file, and `find` with the first eight words for an e-book. Scholion understands both from its pull request on links to a place. Before that it opens the book only.
+- **Scholion says whether it has the book,** because only Scholion knows its library. While a link is opened, and only then, the app adds where the file is on this computer (`file`), so that Scholion can offer to add the book and go on to the passage. The link in a text never has it: a text can be shared, and the folder can move. Without the file the link opens as before.
 - **A passage can run on to the next page,** and the link leads to the page where it begins.

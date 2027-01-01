@@ -117,7 +117,8 @@ class _WritingAppState extends State<WritingApp> {
   Future<void> _open(Uri address) async {
     var opened = false;
     try {
-      opened = await launchUrl(address, mode: LaunchMode.externalApplication);
+      final whole = await _books?.withFile(address) ?? address;
+      opened = await launchUrl(whole, mode: LaunchMode.externalApplication);
     } on PlatformException {
       opened = false;
     }

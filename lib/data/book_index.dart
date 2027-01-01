@@ -182,6 +182,26 @@ class BookIndex implements PassageSource {
     return Isolate.run(() => _with(path, _count));
   }
 
+  /// Where in [folder] the file of [book] is, or null when it is not there.
+  Future<String?> fileOf(String book, String folder) {
+    final path = this.path;
+    return Isolate.run(
+      () => _with(path, (db) {
+        for (final row in db.select(
+          'SELECT path FROM files WHERE book = ? ORDER BY path',
+          [book],
+        )) {
+          final file = p.joinAll([
+            folder,
+            ...(row['path'] as String).split('/'),
+          ]);
+          if (File(file).existsSync()) return file;
+        }
+        return null;
+      }),
+    );
+  }
+
   static int _number(Database db, String query) =>
       db.select(query).first.values.first! as int;
 

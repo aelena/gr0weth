@@ -186,6 +186,27 @@ void main() {
       return (count, read);
     }
 
+    test('tells Scholion where a book is, if it is there', () async {
+      put('Ensayo/Uno & más.epub', epub('<p>El margen es cortesía.</p>'));
+      await read();
+      final settings = await Settings.load(p.join(folder.path, 'set'));
+      final controller = BooksController(settings, index);
+      addTearDown(controller.dispose);
+      final link = (await index.search('margen')).single.passage.link!;
+      expect(await controller.withFile(link), link);
+      settings.remember(books: books.path);
+      final file = p.join(books.path, 'Ensayo', 'Uno & más.epub');
+      final whole = await controller.withFile(link);
+      expect('$whole', startsWith('$link&file='));
+      expect(whole.queryParameters['file'], file);
+      for (final other in ['https://a.b/?book=x', 'scholion://open?book=%FF']) {
+        final address = Uri.parse(other);
+        expect(await controller.withFile(address), address);
+      }
+      File(file).deleteSync();
+      expect(await controller.withFile(link), link);
+    });
+
     test('finds passages, and follows the folder', () async {
       final essays = epub(
         '<p>El márgen es la cortesía del impresor.</p>'

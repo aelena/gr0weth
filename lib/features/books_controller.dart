@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../data/book_index.dart';
@@ -225,6 +226,27 @@ class BooksController extends ChangeNotifier implements PassageSource {
       }
     }
     return _index.searchAlso(query, about, shelves: chosen, limit: limit);
+  }
+
+  /// The link [address] to a book, with the place of its file on this computer,
+  /// so that Scholion can offer to add a book that it does not have. Only for
+  /// opening it: a text keeps the link without the place.
+  Future<Uri> withFile(Uri address) async {
+    final folder = this.folder;
+    if (folder == null || !address.isScheme('scholion')) return address;
+    try {
+      final book = address.queryParameters['book'];
+      final file = book == null ? null : await _index.fileOf(book, folder);
+      if (file == null) return address;
+      return Uri.parse(
+        '$address&file=${Uri.encodeComponent(p.absolute(file))}',
+      );
+    } on Exception {
+      // The link opens without it as well.
+      return address;
+    } on ArgumentError {
+      return address;
+    }
   }
 
   void _tell() {
