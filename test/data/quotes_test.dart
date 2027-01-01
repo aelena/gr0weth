@@ -113,6 +113,30 @@ void main() {
     expect(found.single.source, same(passages.first));
   });
 
+  test('a parallel can show a passage instead of hearsay', () async {
+    await highlights.add(export());
+    final passages = await highlights.all();
+    const place = (service: Service.ollama, address: 'http://a', model: 'm');
+    String ask(Help help, List<Passage> passages) =>
+        questionFor(help, place, 'Mi texto.', passages: passages).body;
+    expect(ask(Help.parallels, passages), contains('FROM BOOKS'));
+    expect(ask(Help.parallels, const []), isNot(contains('number')));
+    final found = suggestionsIn(
+      jsonEncode({
+        'suggestions': [
+          for (final number in [2, 0, 7])
+            {'passage': '', 'words': 'Idea.', 'lead': 'X', 'number': number},
+        ],
+      }),
+      Help.parallels,
+      text: 'Mi texto.',
+      model: 'm',
+      passages: passages,
+    );
+    expect(found.map((one) => one.source?.id), ['a2', null, null]);
+    expect(found.first.place, 'unverified: X');
+  });
+
   test('without a model quotes are found by words, and inserted', () async {
     File(p.join(folder.path, 'one.md'))
         .writeAsStringSync('La cortesia de un márgen.\nSigue.\n');

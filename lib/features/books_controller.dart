@@ -34,6 +34,22 @@ class BooksController extends ChangeNotifier implements PassageSource {
   BookStep? get step => _step;
   BookCount? get count => _count;
 
+  /// The folders that quotes are looked for in. None means everywhere.
+  List<String> get chosen {
+    final there = _count?.shelves.map((shelf) => shelf.path).toSet();
+    return [
+      for (final path in _settings.shelves)
+        if (there?.contains(path) ?? true) path,
+    ];
+  }
+
+  void toggle(String shelf) {
+    final now = chosen;
+    if (!now.remove(shelf)) now.add(shelf);
+    _settings.remember(shelves: now);
+    _tell();
+  }
+
   /// Whether the model is asked what the passages are about just now.
   bool get isUnderstanding => _isUnderstanding;
   MeaningTrouble? get meaningTrouble => _meaningTrouble;
@@ -187,7 +203,7 @@ class BooksController extends ChangeNotifier implements PassageSource {
         _tell();
       }
     }
-    return _index.searchAlso(query, about, limit: limit);
+    return _index.searchAlso(query, about, shelves: chosen, limit: limit);
   }
 
   void _tell() {

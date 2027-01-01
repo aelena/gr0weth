@@ -73,6 +73,26 @@ class BooksPart extends StatelessWidget {
               ],
             ],
           ),
+          if (count != null && count.shelves.length > 1) ...[
+            const SizedBox(height: Space.m),
+            Text(
+              books.chosen.isEmpty ? 'Looking in all folders' : 'Looking in',
+              style: body,
+            ),
+            Wrap(
+              spacing: Space.m,
+              children: [
+                for (final shelf in count.shelves)
+                  WordButton(
+                    p.posix.basename(shelf.path),
+                    label: '${shelf.path}, ${_many(shelf.books, 'book')}',
+                    isOn: books.chosen.contains(shelf.path),
+                    style: AppType.hint,
+                    onPressed: () => books.toggle(shelf.path),
+                  ),
+              ],
+            ),
+          ],
           if (folder != null && count != null && count.passages > 0)
             ..._meaning(count, hint, body, colors),
           if (count != null && count.troubles.isNotEmpty) ...[
