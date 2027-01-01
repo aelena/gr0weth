@@ -309,6 +309,7 @@ void main() {
           (path: 'Novela/Prestado.epub', trouble: BookTrouble.protected),
         ],
       ),
+      BookWork.reading,
       (done: 274, all: 412, name: 'Los ensayos.epub'),
     );
     await t.tap(find.text('ask'));
@@ -317,9 +318,20 @@ void main() {
     await t.pumpAndSettle();
     await picture(t, 'books_wide_light');
     await t.tap(find.text('Filosofía'));
-    books.show(books.count!, (done: 12304, all: 114250, name: ''));
+    books.show(books.count!, BookWork.meaning, (
+      done: 12304,
+      all: 114250,
+      name: '',
+    ));
     await t.pumpAndSettle();
     await picture(t, 'books_meaning_wide_light');
+    books.show(books.count!, BookWork.scans, (
+      done: 3,
+      all: 41,
+      name: 'Actas de 1812.pdf, page 12 of 310',
+    ));
+    await t.pumpAndSettle();
+    await picture(t, 'books_scans_wide_light');
   });
 
   testWidgets('apply changes those letters and nothing else', (t) async {

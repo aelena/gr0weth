@@ -9,7 +9,9 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'book_text.dart';
 import 'meaning.dart';
+import 'page_reader.dart';
 import 'passages.dart';
+import 'pdf_text.dart';
 import 'plain.dart';
 
 /// `bk_` and the first 26 characters of the hash in lowercase base32. Scholion
@@ -59,12 +61,15 @@ class BookReading {
 /// The words of the user's books, in a database that can be thrown away and
 /// made again. The books themselves are only ever read.
 class BookIndex implements PassageSource {
-  BookIndex(this.path, {this.meaning = const Meaning()});
+  BookIndex(this.path, {this.meaning = const Meaning(), this.reader});
 
   final String path;
   final Meaning meaning;
 
-  static const _version = 2;
+  /// Reads the scanned books. Null where the system has nothing for it.
+  final PageReader? reader;
+
+  static const _version = 3;
 
   static Database _open(String path) {
     Directory(p.dirname(path)).createSync(recursive: true);
@@ -91,6 +96,7 @@ class BookIndex implements PassageSource {
         BEGIN IMMEDIATE;
         DROP TABLE IF EXISTS terms;
         DROP TABLE IF EXISTS words;
+        DROP TABLE IF EXISTS scans;
         DROP TABLE IF EXISTS meanings;
         DROP TABLE IF EXISTS passages;
         DROP TABLE IF EXISTS books;
@@ -116,6 +122,12 @@ class BookIndex implements PassageSource {
           text TEXT NOT NULL
         );
         CREATE INDEX passages_book ON passages (book);
+        CREATE TABLE scans (
+          book TEXT NOT NULL,
+          page INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          PRIMARY KEY (book, page)
+        );
         CREATE TABLE meanings (
           passage INTEGER PRIMARY KEY,
           length REAL NOT NULL,
@@ -188,6 +200,129 @@ class BookIndex implements PassageSource {
       onStart: onStart,
       onStep: onStep,
     );
+  }
+
+  /// Makes out the words of the scanned PDFs, page by page. Each page is kept
+  /// at once. Throws a [NoPageReader] when the system cannot do it.
+  Future<BookCount> readScans(
+    String folder, {
+    required void Function(BookStep step) onStep,
+    void Function(BookReading reading)? onStart,
+  }) {
+    final (path, reader) = (this.path, this.reader);
+    if (reader == null) throw const NoPageReader();
+    return _work(
+      (tell) => _readAllScans(path, folder, reader, tell),
+      onStart: onStart,
+      onStep: onStep,
+    );
+  }
+
+  static Future<BookCount> _readAllScans(
+    String path,
+    String folder,
+    PageReader reader,
+    SendPort tell,
+  ) async {
+    final orders = ReceivePort();
+    var isOff = false;
+    orders.listen((_) => isOff = true);
+    tell.send(orders.sendPort);
+    final db = _open(path);
+    try {
+      final scans = {
+        for (final row in db.select(
+          'SELECT book, path FROM files WHERE trouble = ? ORDER BY path DESC',
+          [BookTrouble.noText.name],
+        ))
+          if (p.extension(row['path'] as String).toLowerCase() == '.pdf')
+            row['book'] as String: row['path'] as String,
+      };
+      final order = [...scans.entries]
+        ..sort((a, b) => a.value.compareTo(b.value));
+      for (final (i, MapEntry(key: id, value: file)) in order.indexed) {
+        final PdfFile pdf;
+        try {
+          final bytes = File(p.joinAll([folder, ...file.split('/')]))
+              .readAsBytesSync();
+          // Changed since it was read. The next reading sees to it.
+          if (bookIdOf(sha256.convert(bytes).bytes) != id) continue;
+          pdf = PdfFile.open(bytes);
+        } on FileSystemException {
+          continue;
+        }
+        try {
+          final done = {
+            for (final row in db.select(
+              'SELECT page, text FROM scans WHERE book = ?',
+              [id],
+            ))
+              row['page'] as int: row['text'] as String,
+          };
+          for (var page = 0; page < pdf.length; page++) {
+            if (done.containsKey(page)) continue;
+            await Future<void>.delayed(Duration.zero);
+            if (isOff) return _count(db);
+            tell.send((
+              done: i,
+              all: order.length,
+              name: '${p.basename(file)}, page ${page + 1} of ${pdf.length}',
+            ));
+            final picture = pdf.pictureOf(page);
+            final text = picture == null ? '' : reader.read(picture).join('\n');
+            db.execute('INSERT INTO scans VALUES (?, ?, ?)', [id, page, text]);
+            done[page] = text;
+          }
+          _addScan(db, id, file, pdf, [
+            for (var page = 0; page < pdf.length; page++)
+              done[page]!.split('\n'),
+          ]);
+        } finally {
+          pdf.close();
+        }
+      }
+      return _count(db);
+    } finally {
+      db.close();
+      orders.close();
+    }
+  }
+
+  static void _addScan(
+    Database db,
+    String id,
+    String file,
+    PdfFile pdf,
+    List<List<String>> pages,
+  ) {
+    final paragraphs = [
+      for (final own in pdfParagraphs(pages, pdf.labels))
+        // A letter may be wrong, and the user should know why.
+        (text: own.text, place: '${own.place}, from a scan', page: own.page),
+    ];
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      if (paragraphs.isNotEmpty) {
+        _add(
+          db,
+          id,
+          BookText(
+            title: pdf.title ?? p.posix.basenameWithoutExtension(file),
+            authors: pdf.authors,
+            paragraphs: paragraphs,
+          ),
+        );
+      }
+      db.execute('UPDATE files SET trouble = ? WHERE book = ?', [
+        paragraphs.isEmpty ? BookTrouble.noWords.name : null,
+        id,
+      ]);
+      db.execute('DELETE FROM scans WHERE book = ?', [id]);
+      db.execute('COMMIT');
+    } on Object {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
   }
 
   /// Finds out what the passages are about that have not been asked about yet.
@@ -421,6 +556,7 @@ class BookIndex implements PassageSource {
 
   /// Takes out the books that no file stands for any more.
   static void _dropUnused(Database db) {
+    db.execute('DELETE FROM scans WHERE book NOT IN (SELECT book FROM files)');
     final unused = db.select(
       'SELECT id FROM books WHERE id NOT IN (SELECT book FROM files)',
     );

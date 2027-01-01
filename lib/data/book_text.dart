@@ -14,6 +14,9 @@ import 'pdf_text.dart';
 enum BookTrouble {
   /// A PDF of pictures, as a scanner makes it.
   noText('has no text inside, as after scanning'),
+
+  /// A scan whose pictures were looked at in vain.
+  noWords('was scanned, and no words were made out'),
   protected('is locked'),
   damaged('cannot be read');
 

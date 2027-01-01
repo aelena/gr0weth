@@ -52,6 +52,7 @@ Builds, file access, touch. Android can go in parallel.
 4. Read scanned PDFs.
 5. Open the passage in Scholion.
 
+- [x] A scanned page is read on Windows and macOS without a connection
 - [x] 300 books are read in the background, and the reading can be stopped and goes on later
 
 - [ ] Each passage shows book, author and place

@@ -58,6 +58,7 @@ jobs:
           Get-Content typing.json
           $report = Get-Content typing.json -Raw | ConvertFrom-Json
           if ($report.spelling.found -join " " -ne "wieghs") { throw "Spelling found: $($report.spelling.found)" }
+          if ($report.scan.found -ne "The margin is a courtesy of the printer.") { throw "The scan says: $($report.scan.found)" }
           Add-Content $env:GITHUB_STEP_SUMMARY ("``````json`n" + (Get-Content typing.json -Raw) + "`n``````")
       - run: flutter build windows --release
       - name: Add the Visual C++ runtime, which a PC may lack
@@ -103,6 +104,7 @@ jobs:
           if kill -0 $app 2>/dev/null; then kill $app; echo "It did not finish"; exit 1; fi
           cat typing.json
           test "$(jq -r '.spelling.found | join(" ")' typing.json)" = "wieghs"
+          test "$(jq -r .scan.found typing.json)" = "The margin is a courtesy of the printer."
       - run: flutter build macos --release
       - name: Start the app with a folder and see that it stays open
         run: |

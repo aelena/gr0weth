@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gr0weth/data/book_index.dart';
 import 'package:gr0weth/data/book_text.dart';
 import 'package:gr0weth/data/meaning.dart';
+import 'package:gr0weth/data/page_reader.dart';
 import 'package:gr0weth/data/pdf_text.dart';
 import 'package:gr0weth/data/settings.dart';
 import 'package:gr0weth/features/books_controller.dart';
@@ -86,6 +87,26 @@ Uint8List pdf(List<List<String>> pages) {
     'startxref\n$start\n%%EOF',
   );
   return Uint8List.fromList(latin1.encode('$out'));
+}
+
+/// Knows what is on each page, and writes down that it was asked.
+class FakeReader implements PageReader {
+  const FakeReader(this.asked);
+
+  final String asked;
+
+  @override
+  List<String> read(PagePicture page) {
+    final file = File(asked);
+    final before = file.existsSync() ? file.readAsStringSync() : '';
+    file.writeAsStringSync('$before${'abcd'[before.length]}');
+    return const [
+      ['La constitución', 'sigue en la otra'],
+      ['página.'],
+      <String>[],
+      <String>[],
+    ][before.length];
+  }
 }
 
 void main() {
@@ -256,6 +277,61 @@ void main() {
       books.renameSync('${books.path} away');
       await expectLater(read(), throwsA(isA<FileSystemException>()));
       expect((await index.count()).books, 1);
+    });
+
+    test('reads scans page by page, and goes on where it was', () async {
+      // Without letters in it, as far as the app is told.
+      put('Actas.pdf', pdf([[], [], []]));
+      put('Vacío.pdf', pdf([[]]));
+      final own = BookIndex(
+        index.path,
+        reader: FakeReader(p.join(folder.path, 'pages')),
+      );
+      final settings = await Settings.load(p.join(folder.path, 'set'));
+      final controller = BooksController(settings, own);
+      addTearDown(controller.dispose);
+      await controller.choose(books.path);
+      expect(controller.hasScans, isTrue);
+      void stop() {
+        if (controller.step?.name.contains('page 2') ?? false) {
+          controller.stop();
+        }
+      }
+
+      controller.addListener(stop);
+      await controller.readScans();
+      controller.removeListener(stop);
+      expect(settings.readsScans, isFalse);
+      await controller.readScans();
+      expect(controller.count!.books, 1);
+      expect(
+        File(p.join(folder.path, 'pages')).readAsStringSync(),
+        'abcd',
+        reason: 'no page twice',
+      );
+      final found = (await controller.search('constitución')).single.passage;
+      expect(found.text, 'La constitución sigue en la otra página.');
+      expect(found.reference, 'Actas, page 1 of the PDF, from a scan');
+      expect(controller.count!.troubles.single.trouble, BookTrouble.noWords);
+      expect(controller.hasScans, isFalse);
+    });
+
+    test('a page becomes a picture', () {
+      final file = PdfFile.open(
+        pdf([
+          ['MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM'],
+        ]),
+      );
+      addTearDown(file.close);
+      final page = file.pictureOf(0)!;
+      expect((page.width, page.height), (1875, 2500));
+      int dark(int from, int to) => page.grey
+          .sublist(from * page.width, to * page.width)
+          .where((point) => point < 100)
+          .length;
+      // The line is near the top, and the rest is white.
+      expect(dark(0, 200), greaterThan(5000));
+      expect(dark(200, 2500), 0);
     });
 
     test('finds by meaning what shares no word', () async {

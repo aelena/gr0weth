@@ -35,6 +35,9 @@ class Settings {
   /// Whether the books are to be found by meaning too.
   bool get byMeaning => _values['by_meaning'] == true;
 
+  /// Whether the scanned books are to be read.
+  bool get readsScans => _values['reads_scans'] == true;
+
   String? _string(String name) => switch (_values[name]) {
     final String value => value,
     _ => null,
@@ -66,12 +69,14 @@ class Settings {
     String? lastText,
     String? books,
     bool? byMeaning,
+    bool? readsScans,
     List<String>? shelves,
   }) {
     if (folder != null) _values['folder'] = folder;
     if (lastText != null) _values['last_text'] = lastText;
     if (books != null) _values['books'] = books;
     if (shelves != null) _values['shelves'] = shelves;
+    if (readsScans != null) _values['reads_scans'] = readsScans;
     if (byMeaning != null) _values['by_meaning'] = byMeaning;
     _save();
   }

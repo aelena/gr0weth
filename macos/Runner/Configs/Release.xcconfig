@@ -1,2 +1,5 @@
 #include "../../Flutter/Flutter-Release.xcconfig"
 #include "Warnings.xcconfig"
+
+// Dart finds the function in PageReader.swift by its name.
+STRIP_STYLE = non-global

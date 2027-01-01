@@ -4,9 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../data/book_index.dart';
+import '../data/book_text.dart';
 import '../data/meaning.dart';
+import '../data/page_reader.dart';
 import '../data/passages.dart';
 import '../data/settings.dart';
+
+/// What is being done with the books.
+enum BookWork { reading, scans, meaning }
 
 /// The folder of the user's books, and how far the reading of them is.
 class BooksController extends ChangeNotifier implements PassageSource {
@@ -19,8 +24,7 @@ class BooksController extends ChangeNotifier implements PassageSource {
   BookStep? _step;
   BookCount? _count;
   String? _trouble;
-  var _isReading = false;
-  var _isUnderstanding = false;
+  BookWork? _work;
   var _wasStopped = false;
   double? _fetched;
   MeaningTrouble? _meaningTrouble;
@@ -28,7 +32,7 @@ class BooksController extends ChangeNotifier implements PassageSource {
   var _isGone = false;
 
   String? get folder => _settings.books;
-  bool get isReading => _isReading;
+  BookWork? get work => _work;
 
   /// Null when nothing new was found to read.
   BookStep? get step => _step;
@@ -50,8 +54,16 @@ class BooksController extends ChangeNotifier implements PassageSource {
     _tell();
   }
 
-  /// Whether the model is asked what the passages are about just now.
-  bool get isUnderstanding => _isUnderstanding;
+  /// Whether there are scanned books that this computer could read.
+  bool get hasScans =>
+      _index.reader != null &&
+      (_count?.troubles.any(
+            (one) =>
+                one.trouble == BookTrouble.noText &&
+                one.path.toLowerCase().endsWith('.pdf'),
+          ) ??
+          false);
+
   MeaningTrouble? get meaningTrouble => _meaningTrouble;
 
   /// How much of the model is there, while it is being fetched.
@@ -60,7 +72,7 @@ class BooksController extends ChangeNotifier implements PassageSource {
   /// How long the rest takes at the pace so far.
   Duration? get left {
     final (begun, step) = (_begun, _step);
-    if (!_isUnderstanding || begun == null || step == null) return null;
+    if (_work != BookWork.meaning || begun == null || step == null) return null;
     final own = step.done - begun.done;
     if (own < 40) return null;
     return begun.time.elapsed * ((step.all - step.done) / own);
@@ -69,7 +81,7 @@ class BooksController extends ChangeNotifier implements PassageSource {
   String? get trouble => _trouble;
 
   Future<void> choose(String folder) async {
-    if (_isReading) return;
+    if (_work != null) return;
     _settings.remember(books: folder);
     await read();
   }
@@ -78,62 +90,69 @@ class BooksController extends ChangeNotifier implements PassageSource {
   /// so this can be stopped and go on another day.
   Future<void> read() async {
     final folder = this.folder;
-    if (folder == null || _isReading) return;
-    _isReading = true;
-    _trouble = null;
+    if (folder == null || _work != null) return;
     _wasStopped = false;
-    _tell();
-    try {
+    await _do(BookWork.reading, () async {
       _count = await _index.count();
       _tell();
-      if (_isGone) return;
-      _count = await _index.read(
-        folder,
-        onStart: (reading) => _reading = reading,
-        onStep: (step) {
-          _step = step;
-          _tell();
-        },
-      );
-    } on FileSystemException {
-      _trouble = 'The folder of the books cannot be reached.';
-    } on SqliteException {
-      _trouble = 'The index of the books cannot be written.';
-    } finally {
-      _isReading = false;
-      _reading = null;
-      _step = null;
-      _tell();
-    }
+      if (_isGone) return _count!;
+      return _index.read(folder, onStart: _started, onStep: _stepped);
+    });
+    if (_settings.readsScans && !_wasStopped && hasScans) await readScans();
     if (_settings.byMeaning && !_wasStopped) await understand();
+  }
+
+  /// Makes out the words of the scanned books, now and after every later
+  /// reading, until the user stops it.
+  Future<void> readScans() async {
+    final folder = this.folder;
+    if (folder == null || _work != null || _isGone) return;
+    _settings.remember(readsScans: true);
+    await _do(
+      BookWork.scans,
+      () => _index.readScans(folder, onStart: _started, onStep: _stepped),
+    );
   }
 
   /// Asks the model about the passages that it has not seen yet, now and after
   /// every later reading, until the user stops it.
   Future<void> understand() async {
-    if (folder == null || _isReading || _isGone || _fetched != null) return;
+    if (folder == null || _work != null || _isGone || _fetched != null) return;
     _settings.remember(byMeaning: true);
-    _isReading = true;
-    _isUnderstanding = true;
     _meaningTrouble = null;
+    await _do(
+      BookWork.meaning,
+      () => _index.understand(onStart: _started, onStep: _stepped),
+    );
+  }
+
+  void _started(BookReading reading) => _reading = reading;
+
+  void _stepped(BookStep step) {
+    _begun ??= (time: Stopwatch()..start(), done: step.done);
+    _step = step;
+    _tell();
+  }
+
+  Future<void> _do(BookWork work, Future<BookCount> Function() act) async {
+    _work = work;
+    _trouble = null;
     _tell();
     try {
-      _count = await _index.understand(
-        onStart: (reading) => _reading = reading,
-        onStep: (step) {
-          _begun ??= (time: Stopwatch()..start(), done: step.done);
-          _step = step;
-          _tell();
-        },
-      );
+      _count = await act();
     } on MeaningException catch (error) {
       _meaningTrouble = error.trouble;
       await _countAgain();
+    } on NoPageReader {
+      _trouble =
+          'This computer reads no scans in your languages. Add the text '
+          'recognition of a language in its settings.';
+    } on FileSystemException {
+      _trouble = 'The folder of the books cannot be reached.';
     } on SqliteException {
       _trouble = 'The index of the books cannot be written.';
     } finally {
-      _isReading = false;
-      _isUnderstanding = false;
+      _work = null;
       _reading = null;
       _step = null;
       _begun = null;
@@ -172,9 +191,8 @@ class BooksController extends ChangeNotifier implements PassageSource {
   }
 
   @visibleForTesting
-  void show(BookCount count, BookStep step) {
-    _isReading = true;
-    _isUnderstanding = step.name.isEmpty;
+  void show(BookCount count, BookWork work, BookStep step) {
+    _work = work;
     _count = count;
     _step = step;
     notifyListeners();
@@ -183,7 +201,10 @@ class BooksController extends ChangeNotifier implements PassageSource {
   void stop() {
     _wasStopped = true;
     // So that it does not begin by itself at the next start.
-    if (_isUnderstanding && !_isGone) _settings.remember(byMeaning: false);
+    if (!_isGone) {
+      if (_work == BookWork.meaning) _settings.remember(byMeaning: false);
+      if (_work == BookWork.scans) _settings.remember(readsScans: false);
+    }
     _reading?.stop();
   }
 
@@ -194,7 +215,7 @@ class BooksController extends ChangeNotifier implements PassageSource {
   }) async {
     if (folder == null) return const [];
     var about = const <Direction>[];
-    if ((_count?.understood ?? 0) > 0 || _isUnderstanding) {
+    if ((_count?.understood ?? 0) > 0 || _work == BookWork.meaning) {
       try {
         about = await _index.meaning.ofQueries(partsToFind(query));
       } on MeaningException catch (error) {

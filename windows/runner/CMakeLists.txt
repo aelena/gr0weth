@@ -31,6 +31,15 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
+# Reads scanned pages. On its own, because the headers of Windows for this need
+# a newer C++ and exceptions, which the settings above switch off.
+add_library(page_reader OBJECT "page_reader.cpp")
+target_compile_features(page_reader PRIVATE cxx_std_20)
+target_compile_options(page_reader PRIVATE /EHsc /W3)
+target_compile_definitions(page_reader PRIVATE "NOMINMAX")
+target_sources(${BINARY_NAME} PRIVATE $<TARGET_OBJECTS:page_reader>)
+target_link_libraries(${BINARY_NAME} PRIVATE "WindowsApp.lib")
+
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
