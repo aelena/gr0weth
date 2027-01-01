@@ -81,7 +81,7 @@ The assistant asks one interface and does not know what is behind it:
 
     screens     texts, writing, assistant margin
     features    texts (marks, links, search), assistant, sources
-    data        folder of .md files -> SQLite index, which can be rebuilt
+    data        folder of .md files, held in memory for searching
 
 Scholion's tokens, theme and live Markdown are copied at first. The editor itself is our own, for long texts. Once both apps use them unchanged, they move to a shared package.
 

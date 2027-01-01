@@ -47,8 +47,8 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: flutter test test/writing
-      - name: Measure typing in 50,000 words
+      - run: flutter test test/writing test/data
+      - name: Measure typing in 50,000 words, and try spelling
         shell: pwsh
         run: |
           flutter build windows --release -t tool/measure_typing.dart
@@ -56,24 +56,27 @@ jobs:
           $app = Start-Process (Get-Item build/windows/x64/runner/Release/gr0weth.exe).FullName -PassThru
           if (-not $app.WaitForExit(240000)) { $app | Stop-Process; throw "It did not finish" }
           Get-Content typing.json
+          $report = Get-Content typing.json -Raw | ConvertFrom-Json
+          if ($report.spelling.found -join " " -ne "wieghs") { throw "Spelling found: $($report.spelling.found)" }
           Add-Content $env:GITHUB_STEP_SUMMARY ("``````json`n" + (Get-Content typing.json -Raw) + "`n``````")
-      - name: Try the spell checker of Windows
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cd tool\spelling && cl /nologo /std:c++17 /EHsc /utf-8 check.cpp ole32.lib && check.exe"
-          if ($LASTEXITCODE -ne 0) { throw "The spell checker did not find the mistake" }
       - run: flutter build windows --release
       - name: Add the Visual C++ runtime, which a PC may lack
         shell: bash
         run: cp /c/Windows/System32/{msvcp140,vcruntime140,vcruntime140_1}.dll build/windows/x64/runner/Release/
-      - name: Start the app and see that it stays open
+      - name: Start the app with a folder and see that it stays open
         shell: pwsh
         run: |
+          $texts = New-Item -ItemType Directory "$env:RUNNER_TEMP/Textos"
+          "# Uno`n`nUna prueba." | Set-Content "$texts/Uno.md" -NoNewline
+          $own = New-Item -ItemType Directory "$env:APPDATA/io.github.aelena/gr0weth"
+          @{ folder = "$texts" } | ConvertTo-Json | Set-Content "$own/settings.json"
           $app = Start-Process (Get-Item build/windows/x64/runner/Release/gr0weth.exe).FullName -PassThru
           Start-Sleep 8
           if ($app.HasExited) { throw "The app closed with code $($app.ExitCode)" }
+          # It remembers the text it opened, so it has read the folder.
+          $kept = Get-Content "$own/settings.json" -Raw
           $app | Stop-Process
+          if ($kept -notlike "*Uno.md*") { throw "It did not open the folder: $kept" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gr0weth-windows

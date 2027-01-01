@@ -1,6 +1,7 @@
-/// Sample texts and suggestions for Milestone 0. Milestone 1 replaces the texts
-/// with files, and Milestone 3 the suggestions with the assistant.
+/// Sample texts and suggestions for the pictures of the writing screen.
 library;
+
+import 'package:gr0weth/features/suggestion.dart';
 
 class SampleText {
   const SampleText(this.title, this.body, [this.suggestions = const []]);
@@ -8,21 +9,6 @@ class SampleText {
   final String title;
   final String body;
   final List<Suggestion> suggestions;
-}
-
-/// What the assistant says in the margin.
-class Suggestion {
-  const Suggestion(this.kind, this.words, {this.quote, this.place});
-
-  /// The word that asked for it, such as `edit`.
-  final String kind;
-  final String words;
-
-  /// A passage from a source the app holds.
-  final String? quote;
-
-  /// Where [quote] is, or `unverified` for what a model only remembers.
-  final String? place;
 }
 
 List<SampleText> sampleTexts() => const [

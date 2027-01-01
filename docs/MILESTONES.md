@@ -12,9 +12,9 @@ Flutter project, CI, Scholion's design, and the writing screen with sample texts
 ## M1. Writing
 Folder of texts, editor, automatic saving, undo, search, spelling on Windows.
 
-- [ ] Killing the app loses the last few seconds at most
-- [ ] A file changed by another program is never overwritten without notice
-- [ ] Opening and saving a file without editing it changes no byte
+- [x] Killing the app loses the last few seconds at most
+- [x] A file changed by another program is never overwritten without notice
+- [x] Opening and saving a file without editing it changes no byte
 - [ ] By hand: the owner has written a real text from start to end
 
 ## M2. Marks and links

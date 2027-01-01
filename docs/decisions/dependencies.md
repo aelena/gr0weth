@@ -6,6 +6,8 @@ Every dependency supports Windows, macOS, iOS and Android.
 |---|---|---|
 | Flutter 3.50.4 | BSD-3-Clause | The framework, in the version Scholion uses. Pinned in `.github/workflows/ci.yml` |
 | `material_ui` | BSD-3-Clause | App shell and theme. By the Flutter team. Its own look is switched off in `lib/design/theme.dart` |
+| `file_picker` 13.6 | MIT | Choosing the folder of texts. As in Scholion |
+| `path_provider`, `path` | BSD-3-Clause | Where the app keeps its settings, and joining paths. By the Flutter and Dart teams |
 | `flutter_lints` (development only) | BSD-3-Clause | Analyzer rules |
 
 **Fonts.** Cormorant Garamond, EB Garamond and IBM Plex Mono, under the SIL Open Font License 1.1, copied from Scholion with their licence texts.

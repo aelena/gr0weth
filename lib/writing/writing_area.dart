@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import '../features/spelling_controller.dart';
+import '../ui/word_menu.dart';
 import 'markdown_look.dart';
 import 'render_writing.dart';
 import 'writing_controller.dart';
@@ -23,6 +25,7 @@ class WritingArea extends StatefulWidget {
     this.scrollController,
     this.padding = EdgeInsets.zero,
     this.blinks = true,
+    this.spelling,
   });
 
   final WritingController controller;
@@ -35,6 +38,9 @@ class WritingArea extends StatefulWidget {
 
   /// Off in tests that draw pictures.
   final bool blinks;
+
+  /// Null where the system has no spell checker for the app.
+  final SpellingController? spelling;
 
   @override
   State<WritingArea> createState() => _WritingAreaState();
@@ -69,6 +75,9 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
     super.initState();
     _text.addListener(_changed);
     widget.focusNode.addListener(_focusChanged);
+    _scroll.addListener(_spellSoon);
+    widget.spelling?.addListener(_dictionaryChanged);
+    _spellSoon();
   }
 
   @override
@@ -78,6 +87,7 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
       old.controller.removeListener(_changed);
       _text.addListener(_changed);
       _tellKeyboard();
+      _spellSoon();
     }
     if (old.focusNode != widget.focusNode) {
       old.focusNode.removeListener(_focusChanged);
@@ -91,6 +101,9 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
     _text.removeListener(_changed);
     widget.focusNode.removeListener(_focusChanged);
     _blink?.cancel();
+    _spell?.cancel();
+    _scroll.removeListener(_spellSoon);
+    widget.spelling?.removeListener(_dictionaryChanged);
     _input?.close();
     _caretShows.dispose();
     _ownScroll.dispose();
@@ -102,6 +115,93 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
     _tellKeyboard();
     _restartBlink();
     _showCaret();
+    _spellSoon();
+  }
+
+  // ---- Spelling
+
+  Timer? _spell;
+
+  void _spellSoon() {
+    if (widget.spelling == null) return;
+    _spell?.cancel();
+    _spell = Timer(Motion.spellingRest, _lookAtSpelling);
+  }
+
+  void _lookAtSpelling() {
+    if (!mounted) return;
+    final (first, last) = _render.visibleLines();
+    widget.spelling!.look(_text, _text.lines.sublist(first, last));
+  }
+
+  String? _checkedIn;
+  var _wasSure = false;
+
+  /// A word was added, or the language found: the lines are looked at again.
+  void _dictionaryChanged() {
+    final spelling = widget.spelling!;
+    if (spelling.language == _checkedIn && spelling.isSure == _wasSure) return;
+    _checkedIn = spelling.language;
+    _wasSure = spelling.isSure;
+    _spellSoon();
+  }
+
+  // ---- The words on a right click
+
+  Future<void> _openMenu(Offset place) async {
+    final offset = _render.offsetAt(_render.globalToLocal(place));
+    final selection = _text.selection;
+    if (selection.isCollapsed ||
+        offset < selection.start ||
+        offset > selection.end) {
+      _text.select(TextSelection.collapsed(offset: offset));
+    }
+    final index = _text.lineAt(offset);
+    final from = _text.startOf(index);
+    final spelling = widget.spelling;
+    final mistake = spelling
+        ?.mistakesIn(_text.lines[index])
+        .where((m) => from + m.start <= offset && from + m.end >= offset)
+        .firstOrNull;
+    final word = mistake?.textInside(_text.lines[index].text);
+    final better = word == null
+        ? const <String>[]
+        : await spelling!.suggest(word);
+    if (!mounted) return;
+    final version = _text.version;
+    final hasWords = !_text.selection.isCollapsed;
+    await showWordMenu(context, place, [
+      for (final other in better)
+        (
+          word: other,
+          isQuoted: true,
+          act: () {
+            if (_text.version != version) return;
+            _text.replace(from + mistake!.start, from + mistake.end, other);
+          },
+        ),
+      if (word != null)
+        (
+          word: 'add to dictionary',
+          isQuoted: false,
+          act: () async {
+            await spelling!.add(word);
+            _spellSoon();
+          },
+        ),
+      if (hasWords) ...[
+        (word: 'cut', isQuoted: false, act: () => _copy(cuts: true)),
+        (word: 'copy', isQuoted: false, act: () => _copy(cuts: false)),
+      ],
+      (word: 'paste', isQuoted: false, act: _paste),
+      (
+        word: 'select all',
+        isQuoted: false,
+        act: () => _text.select(
+          TextSelection(baseOffset: 0, extentOffset: _text.length),
+        ),
+      ),
+    ]);
   }
 
   // ---- Focus and the caret
@@ -590,6 +690,29 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
                         ..onTapDown = _pressed
                         ..onDragUpdate = _dragged,
                     ),
+                LongPressGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                      LongPressGestureRecognizer
+                    >(
+                      () => LongPressGestureRecognizer(
+                        supportedDevices: const {
+                          PointerDeviceKind.touch,
+                          PointerDeviceKind.stylus,
+                        },
+                      ),
+                      (it) => it.onLongPressStart = (details) {
+                        widget.focusNode.requestFocus();
+                        _taps = 2;
+                        _text.select(
+                          _around(
+                            _render.offsetAt(
+                              _render.globalToLocal(details.globalPosition),
+                            ),
+                          ),
+                        );
+                        _openMenu(details.globalPosition);
+                      },
+                    ),
                 // A finger that moves scrolls, and one that rests writes.
                 TapGestureRecognizer:
                     GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
@@ -597,18 +720,30 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
                         supportedDevices: const {
                           PointerDeviceKind.touch,
                           PointerDeviceKind.stylus,
+                          PointerDeviceKind.mouse,
+                          PointerDeviceKind.trackpad,
                         },
                       ),
-                      (it) => it.onTapUp = (details) {
-                        widget.focusNode.requestFocus();
-                        _attachAgain();
-                        _moveTo(
-                          _render.offsetAt(
-                            _render.globalToLocal(details.globalPosition),
-                          ),
-                          collapse: true,
-                        );
-                      },
+                      (it) => it
+                        ..onSecondaryTapUp = (details) {
+                          widget.focusNode.requestFocus();
+                          _openMenu(details.globalPosition);
+                        }
+                        ..onTapUp = (details) {
+                          // The mouse has done its work when it was pressed.
+                          if (details.kind == PointerDeviceKind.mouse ||
+                              details.kind == PointerDeviceKind.trackpad) {
+                            return;
+                          }
+                          widget.focusNode.requestFocus();
+                          _attachAgain();
+                          _moveTo(
+                            _render.offsetAt(
+                              _render.globalToLocal(details.globalPosition),
+                            ),
+                            collapse: true,
+                          );
+                        },
                     ),
               },
               child: SingleChildScrollView(
@@ -623,6 +758,7 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
                   focusNode: widget.focusNode,
                   label: widget.label,
                   scaler: MediaQuery.textScalerOf(context),
+                  spelling: widget.spelling,
                 ),
               ),
             ),
@@ -649,6 +785,7 @@ class _Page extends LeafRenderObjectWidget {
     required this.focusNode,
     required this.label,
     required this.scaler,
+    required this.spelling,
   });
 
   final WritingController controller;
@@ -658,6 +795,7 @@ class _Page extends LeafRenderObjectWidget {
   final FocusNode focusNode;
   final String label;
   final TextScaler scaler;
+  final SpellingController? spelling;
 
   @override
   RenderWriting createRenderObject(BuildContext context) => RenderWriting(
@@ -668,6 +806,7 @@ class _Page extends LeafRenderObjectWidget {
     focusNode: focusNode,
     label: label,
     scaler: scaler,
+    spelling: spelling,
   );
 
   @override
@@ -675,5 +814,6 @@ class _Page extends LeafRenderObjectWidget {
     ..controller = controller
     ..look = look
     ..scroll = scroll
-    ..scaler = scaler;
+    ..scaler = scaler
+    ..spelling = spelling;
 }

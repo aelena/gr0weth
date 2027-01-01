@@ -4,7 +4,7 @@
 
 A quiet, local-first Markdown editor with an assistant that reads and suggests, and never writes for you. The companion of [Scholion](https://github.com/aelena/scholion): there you read and annotate, here you write.
 
-**Status:** foundations. The writing screen works with sample texts and saves nothing yet.
+**Status:** early development. It opens a folder of `.md` files, and writes, saves, searches and checks spelling on Windows. Links and the assistant are not built yet.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="test/ui/goldens/writing_wide_dark.png">

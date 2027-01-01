@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
-import '../samples.dart';
+import '../features/suggestion.dart';
 import 'word_button.dart';
 
 /// What the assistant said, beside the text and never in it.
