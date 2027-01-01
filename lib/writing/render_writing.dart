@@ -224,6 +224,10 @@ class RenderWriting extends RenderBox {
   }
 
   /// The offset in the text nearest to [place].
+  /// Without the empty room that may follow the last line.
+  double get textHeight =>
+      _laid.isEmpty ? 0 : _laid.last.top + _laid.last.height;
+
   int offsetAt(Offset place) {
     final index = _indexAt(place.dy);
     final laid = _laid[index];

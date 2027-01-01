@@ -19,7 +19,6 @@ Future<void> showWordMenu(
   Offset place,
   List<MenuWord> words,
 ) async {
-  final colors = AppColors.of(context);
   final chosen = await showGeneralDialog<MenuWord>(
     context: context,
     barrierDismissible: true,
@@ -27,61 +26,88 @@ Future<void> showWordMenu(
     barrierColor: Colors.transparent,
     transitionDuration: Duration.zero,
     pageBuilder: (context, _, _) => CustomSingleChildLayout(
-      delegate: _Beside(place),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.paper,
-          border: Border.all(
-            color: colors.lineStrong,
-            width: WritingMetrics.hairline,
-          ),
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Space.m,
-              vertical: Space.xs,
+      delegate: BesidePlace(place),
+      child: PaperBox(
+        children: [
+          for (final word in words)
+            WordButton(
+              word.word,
+              style: word.isQuoted ? AppType.body : AppType.action,
+              onPressed: () => Navigator.pop(context, word),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final word in words)
-                  WordButton(
-                    word.word,
-                    style: word.isQuoted ? AppType.body : AppType.action,
-                    onPressed: () => Navigator.pop(context, word),
-                  ),
-              ],
-            ),
-          ),
-        ),
+        ],
       ),
     ),
   );
   await chosen?.act();
 }
 
-class _Beside extends SingleChildLayoutDelegate {
-  const _Beside(this.place);
+/// A piece of paper that lies over the page.
+class PaperBox extends StatelessWidget {
+  const PaperBox({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.paper,
+        border: Border.all(
+          color: colors.lineStrong,
+          width: WritingMetrics.hairline,
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.m,
+            vertical: Space.xs,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Puts its child at [place], or as near as the window allows.
+class BesidePlace extends SingleChildLayoutDelegate {
+  const BesidePlace(this.place, {this.above = 0});
 
   final Offset place;
+
+  /// How much to keep free above [place], for a child that has to go there
+  /// because there is no room below.
+  final double above;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
       BoxConstraints(
         minWidth: WritingMetrics.menu,
-        maxWidth: WritingMetrics.menu,
+        maxWidth: above > 0 ? WritingMetrics.margin : WritingMetrics.menu,
         maxHeight: constraints.maxHeight,
       );
 
   @override
-  Offset getPositionForChild(Size size, Size childSize) => Offset(
-    place.dx.clamp(0, size.width - childSize.width),
-    place.dy.clamp(0, size.height - childSize.height),
-  );
+  Offset getPositionForChild(Size size, Size childSize) {
+    final fits = place.dy + childSize.height <= size.height;
+    final top = fits || above == 0
+        ? place.dy
+        : place.dy - above - childSize.height;
+    return Offset(
+      place.dx.clamp(0, size.width - childSize.width),
+      top.clamp(0, size.height - childSize.height),
+    );
+  }
 
   @override
-  bool shouldRelayout(_Beside old) => old.place != place;
+  bool shouldRelayout(BesidePlace old) =>
+      old.place != place || old.above != above;
 }

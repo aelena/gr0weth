@@ -7,11 +7,14 @@ import 'package:path/path.dart' as p;
 import '../data/plain.dart';
 import '../data/settings.dart';
 import '../data/text_folder.dart';
+import '../writing/marks.dart';
 import '../writing/writing_controller.dart';
 
 /// A text in the folder.
 class TextEntry {
-  TextEntry(this.path, this.stored);
+  TextEntry(this.path, this.stored) {
+    _linkedTitle = title;
+  }
 
   final String path;
 
@@ -29,10 +32,21 @@ class TextEntry {
   late String title = titleOf(stored.content, path);
   late String _plainContent = plain(stored.content);
 
+  /// The title that links to this text have. It follows [title] when the user
+  /// is done with it, not with every letter.
+  String _linkedTitle = '';
+  List<Mark>? _marks;
+  List<TextLink>? _links;
+
+  List<Mark> get marks => _marks ??= marksIn(content);
+  List<TextLink> get links => _links ??= linksIn(content);
+
   void _refresh() {
     final now = content;
     title = titleOf(now, path);
     _plainContent = plain(now);
+    _marks = null;
+    _links = null;
   }
 }
 
@@ -87,7 +101,7 @@ class TextsController extends ChangeNotifier {
   }
 
   Future<void> openFolder(String root) async {
-    await flush();
+    await settle();
     await _watching?.cancel();
     _folder = TextFolder(root);
     _isLoading = true;
@@ -171,7 +185,10 @@ class TextsController extends ChangeNotifier {
       writing.takeOver(now.content);
       _isTakingOver = false;
     }
+    final before = entry.title;
     entry._refresh();
+    // A title that another program changed is not for us to follow up.
+    if (entry.title != before) entry._linkedTitle = entry.title;
   }
 
   var _isTakingOver = false;
@@ -192,7 +209,14 @@ class TextsController extends ChangeNotifier {
 
   void choose(TextEntry entry) {
     if (entry == _open) return;
-    unawaited(flush());
+    unawaited(settle());
+    _write(entry);
+    _open = entry;
+    _settings.remember(lastText: entry.path);
+    notifyListeners();
+  }
+
+  WritingController _write(TextEntry entry) {
     if (entry.writing == null) {
       final writing = WritingController(entry.stored.content);
       var version = writing.version;
@@ -203,9 +227,7 @@ class TextsController extends ChangeNotifier {
       });
       entry.writing = writing;
     }
-    _open = entry;
-    _settings.remember(lastText: entry.path);
-    notifyListeners();
+    return entry.writing!;
   }
 
   Future<void> create(String title) async {
@@ -230,7 +252,10 @@ class TextsController extends ChangeNotifier {
   }
 
   void _edited(TextEntry entry) {
-    entry.hasEdits = true;
+    entry
+      ..hasEdits = true
+      .._marks = null
+      .._links = null;
     _saving?.cancel();
     _saving = Timer(saveRest, flush);
     _savingAtMost ??= Timer(saveMost, flush);
@@ -306,6 +331,139 @@ class TextsController extends ChangeNotifier {
     final said = error.osError?.message ?? error.message;
     return said.endsWith('.') ? said : '$said.';
   }
+
+  // ---- Links and marks
+
+  static String _key(String title) => plain(linkableTitle(title));
+
+  /// The text that a link means: by its title, or else by its file's name.
+  TextEntry? linked(String target) => (_byKey ??= _index())[_key(target)];
+
+  Map<String, TextEntry>? _byKey;
+
+  Map<String, TextEntry> _index() {
+    final index = <String, TextEntry>{};
+    for (final entry in _entries) {
+      index.putIfAbsent(_key(entry.title), () => entry);
+    }
+    for (final entry in _entries) {
+      final name = p.basenameWithoutExtension(entry.path);
+      index.putIfAbsent(_key(name), () => entry);
+    }
+    return index;
+  }
+
+  @override
+  void notifyListeners() {
+    _byKey = null;
+    super.notifyListeners();
+  }
+
+  /// Opens what a link means. A text that is not there yet is made.
+  Future<void> follow(String target) async {
+    final entry = linked(target);
+    entry == null ? await create(target) : choose(entry);
+  }
+
+  /// Titles for a link being typed, those that start with [words] first.
+  List<String> titlesFor(String words) {
+    final key = plain(words.trim());
+    final starts = <String>[];
+    final holds = <String>[];
+    for (final entry in _entries) {
+      if (entry == _open) continue;
+      final title = linkableTitle(entry.title);
+      final plainTitle = plain(title);
+      if (plainTitle.startsWith(key)) {
+        starts.add(title);
+      } else if (plainTitle.contains(key)) {
+        holds.add(title);
+      }
+    }
+    return [...starts, ...holds];
+  }
+
+  /// The texts that link to [entry], with the words around the link.
+  List<Found> linkedFrom(TextEntry entry) => [
+    for (final other in _entries)
+      if (other != entry)
+        if (other.links.where((l) => linked(l.target) == entry).firstOrNull
+            case final link?)
+          (
+            entry: other,
+            excerpt: _excerpt(other.content, link.start, link.end - link.start),
+          ),
+  ];
+
+  List<(TextEntry, Mark)> get marks => [
+    for (final entry in _entries)
+      for (final mark in entry.marks) (entry, mark),
+  ];
+
+  /// Saves, and when the title of the open text changed, changes the links to
+  /// it in the others. Called when the user turns to something else.
+  Future<void> settle() async {
+    final entry = _open;
+    entry?._refresh();
+    if (entry != null && _key(entry.title) != _key(entry._linkedTitle)) {
+      _rename(entry, entry._linkedTitle);
+    }
+    entry?._linkedTitle = entry.title;
+    await flush();
+  }
+
+  void _rename(TextEntry entry, String before) {
+    final old = _key(before);
+    // Another text with this title has the links now.
+    if (old.isEmpty || _entries.any((e) => _key(e.title) == old)) return;
+    final now = linkableTitle(entry.title);
+    if (now.isEmpty) return;
+    final changed = <String>[];
+    for (final other in _entries) {
+      final links = other.links.where((l) => _key(l.target) == old).toList();
+      if (links.isEmpty) continue;
+      var text = other.content;
+      for (final link in links.reversed) {
+        final start = text.indexOf(link.target, link.start);
+        text = text.replaceRange(start, start + link.target.length, now);
+      }
+      _write(other).takeOver(text);
+      other._refresh();
+      if (other != entry) changed.add('“${other.title}”');
+    }
+    if (changed.isNotEmpty) {
+      _notice = 'Links to “$now” were changed in ${changed.join(', ')}.';
+    }
+  }
+
+  // ---- Export
+
+  /// The open text for others to read. Its links are plain words, because the
+  /// texts they lead to do not go with it.
+  String exportOpen() => cleanMarkdown(_open!.content);
+
+  /// Every text for others to read, with links that lead from file to file.
+  Map<String, String> exportAll() => {
+    for (final entry in _entries)
+      _inside(entry): cleanMarkdown(
+        entry.content,
+        addressOf: (target) => switch (linked(target)) {
+          final other? =>
+            p
+                .split(
+                  p.relative(_inside(other), from: p.dirname(_inside(entry))),
+                )
+                .map(Uri.encodeComponent)
+                .join('/'),
+          null => null,
+        },
+      ),
+  };
+
+  String _inside(TextEntry entry) =>
+      p.relative(entry.path, from: _folder!.root);
+
+  void say(String notice) => _say(notice);
 
   // ---- Searching the folder
 

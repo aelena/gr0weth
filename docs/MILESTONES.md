@@ -20,9 +20,9 @@ Folder of texts, editor, automatic saving, undo, search, spelling on Windows.
 ## M2. Marks and links
 The three marks, the `marks` list, `[[` links, backlinks, clean Markdown export.
 
-- [ ] `##phrase##` and `## Title` are told apart in every test case
-- [ ] Changing a title updates the links in the whole folder
-- [ ] The export holds no marks and no private notes
+- [x] `##phrase##` and `## Title` are told apart in every test case
+- [x] Changing a title updates the links in the whole folder
+- [x] The export holds no marks and no private notes
 
 ## M3. Assistant
 Providers, `correct`, `edit`, `parallels`, `deepen`, the margin, kept notes.

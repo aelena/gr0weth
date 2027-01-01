@@ -10,6 +10,7 @@ import '../design/tokens.dart';
 import '../features/spelling_controller.dart';
 import '../ui/word_menu.dart';
 import 'markdown_look.dart';
+import 'marks.dart';
 import 'render_writing.dart';
 import 'writing_controller.dart';
 
@@ -26,6 +27,9 @@ class WritingArea extends StatefulWidget {
     this.padding = EdgeInsets.zero,
     this.blinks = true,
     this.spelling,
+    this.titlesFor,
+    this.onFollow,
+    this.below,
   });
 
   final WritingController controller;
@@ -41,6 +45,15 @@ class WritingArea extends StatefulWidget {
 
   /// Null where the system has no spell checker for the app.
   final SpellingController? spelling;
+
+  /// The titles that a link being typed can mean.
+  final List<String> Function(String words)? titlesFor;
+
+  /// Opens the text that a link means.
+  final ValueChanged<String>? onFollow;
+
+  /// What stands under the text and scrolls with it.
+  final Widget? below;
 
   @override
   State<WritingArea> createState() => _WritingAreaState();
@@ -116,6 +129,126 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
     _restartBlink();
     _showCaret();
     _spellSoon();
+    _offerTitles();
+  }
+
+  // ---- Links
+
+  final _offer = OverlayPortalController();
+  var _titles = <String>[];
+  var _chosenTitle = 0;
+
+  /// The link that was closed with Escape, so that it stays closed.
+  int? _refused;
+
+  ({int start, String words})? _openLink() {
+    final selection = _text.selection;
+    if (!selection.isCollapsed || !widget.focusNode.hasFocus) return null;
+    final index = _text.lineAt(selection.start);
+    if (_text.lines[index].isCode) return null;
+    final from = _text.startOf(index);
+    final link = openLinkAt(_text.lines[index].text, selection.start - from);
+    return link == null ? null : (start: from + link.start, words: link.words);
+  }
+
+  void _offerTitles() {
+    final titles = widget.titlesFor;
+    final link = titles == null ? null : _openLink();
+    if (link == null) _refused = null;
+    final found = link == null || link.start == _refused
+        ? const <String>[]
+        : titles!(link.words).take(WritingMetrics.offered).toList();
+    if (found.isEmpty) {
+      if (_offer.isShowing) _offer.hide();
+      _titles = [];
+      return;
+    }
+    setState(() {
+      if (!listEquals(found, _titles)) _chosenTitle = 0;
+      _titles = found;
+    });
+    // The caret's place is known after the text is laid out.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _titles.isNotEmpty) _offer.show();
+    });
+  }
+
+  void _takeTitle(String title) {
+    final link = _openLink();
+    if (link == null) return;
+    final end = _text.selection.start;
+    final after = _text.textIn(end, math.min(end + 2, _text.length));
+    _text.replace(link.start, after == ']]' ? end + 2 : end, '$title]]');
+    widget.focusNode.requestFocus();
+  }
+
+  KeyEventResult _offerKey(FocusNode node, KeyEvent event) {
+    if (!_offer.isShowing || _titles.isEmpty || event is KeyUpEvent) {
+      return KeyEventResult.ignored;
+    }
+    void move(int by) =>
+        setState(() => _chosenTitle = (_chosenTitle + by) % _titles.length);
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.arrowDown:
+        move(1);
+      case LogicalKeyboardKey.arrowUp:
+        move(-1);
+      case LogicalKeyboardKey.enter || LogicalKeyboardKey.tab:
+        _takeTitle(_titles[_chosenTitle]);
+      case LogicalKeyboardKey.escape:
+        _refused = _openLink()?.start;
+        _offerTitles();
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  Widget _offered(BuildContext context) {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final caret = _render.caretRect(_text.selection.extentOffset);
+    final place = _render.localToGlobal(caret.bottomLeft, ancestor: overlay);
+    final colors = AppColors.of(context);
+    return CustomSingleChildLayout(
+      delegate: BesidePlace(place, above: caret.height),
+      child: TextFieldTapRegion(
+        child: PaperBox(
+          children: [
+            for (final (i, title) in _titles.indexed)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _takeTitle(title),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                  child: Text(
+                    title,
+                    style: AppType.body.copyWith(
+                      color: i == _chosenTitle ? colors.accent : colors.inkSoft,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// What the link at [offset] means, or null.
+  String? _linkAt(int offset) {
+    final index = _text.lineAt(offset);
+    final at = offset - _text.startOf(index);
+    return linksIn(_text.lines[index].text)
+        .where((link) => link.start <= at && link.end >= at)
+        .firstOrNull
+        ?.target;
+  }
+
+  void _followCaret() {
+    if (_linkAt(_text.selection.extentOffset) case final target?) {
+      widget.onFollow?.call(target);
+    }
   }
 
   // ---- Spelling
@@ -169,6 +302,7 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
         : await spelling!.suggest(word);
     if (!mounted) return;
     final version = _text.version;
+    final target = widget.onFollow == null ? null : _linkAt(offset);
     final hasWords = !_text.selection.isCollapsed;
     await showWordMenu(context, place, [
       for (final other in better)
@@ -189,6 +323,14 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
             _spellSoon();
           },
         ),
+      if (target != null)
+        (
+          word: 'open link',
+          isQuoted: false,
+          act: () => widget.onFollow!(target),
+        ),
+      for (final kind in MarkKind.values)
+        (word: kind.name, isQuoted: false, act: () => _text.mark(kind)),
       if (hasWords) ...[
         (word: 'cut', isQuoted: false, act: () => _copy(cuts: true)),
         (word: 'copy', isQuoted: false, act: () => _copy(cuts: false)),
@@ -463,7 +605,7 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
     final y = target(caret);
     final offset = y < 0
         ? 0
-        : y > _render.size.height
+        : y > _render.textHeight
         ? _text.length
         : _render.offsetAt(Offset(x, y));
     _moveTo(offset, collapse: collapse, keepsGoal: true);
@@ -587,19 +729,25 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
     PasteTextIntent: _on<PasteTextIntent>((_) => _paste()),
     UndoTextIntent: _on<UndoTextIntent>((_) => _text.undo()),
     RedoTextIntent: _on<RedoTextIntent>((_) => _text.redo()),
-    _MarkIntent: _on<_MarkIntent>((i) => _text.toggleMark(i.sign)),
+    _SignIntent: _on<_SignIntent>((i) => _text.toggleMark(i.sign)),
+    _MarkIntent: _on<_MarkIntent>((i) => _text.mark(i.kind)),
+    _FollowIntent: _on<_FollowIntent>((_) => _followCaret()),
   };
 
   static final _shortcuts = <ShortcutActivator, Intent>{
-    for (final (key, sign) in const [
-      (LogicalKeyboardKey.keyB, '**'),
-      (LogicalKeyboardKey.keyI, '*'),
+    for (final (key, intent) in const [
+      (LogicalKeyboardKey.keyB, _SignIntent('**')),
+      (LogicalKeyboardKey.keyI, _SignIntent('*')),
+      (LogicalKeyboardKey.digit1, _MarkIntent(MarkKind.revise)),
+      (LogicalKeyboardKey.digit2, _MarkIntent(MarkKind.check)),
+      (LogicalKeyboardKey.digit3, _MarkIntent(MarkKind.note)),
+      (LogicalKeyboardKey.enter, _FollowIntent()),
     ])
       if (defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.iOS)
-        SingleActivator(key, meta: true): _MarkIntent(sign)
+        SingleActivator(key, meta: true): intent
       else
-        SingleActivator(key, control: true): _MarkIntent(sign),
+        SingleActivator(key, control: true): intent,
   };
 
   // ---- Mouse and fingers
@@ -633,6 +781,14 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
       _dragFrom = TextSelection.collapsed(offset: _text.selection.baseOffset);
       _moveTo(offset, collapse: false);
       return;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (_taps == 1 && (keys.isControlPressed || keys.isMetaPressed)) {
+      if (_linkAt(offset) case final target?) {
+        _dragFrom = null;
+        widget.onFollow?.call(target);
+        return;
+      }
     }
     _dragFrom = _around(offset);
     _text.select(_dragFrom!);
@@ -670,95 +826,30 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
         shortcuts: _shortcuts,
         child: Focus(
           focusNode: widget.focusNode,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.text,
-            child: RawGestureDetector(
-              behavior: HitTestBehavior.opaque,
-              gestures: {
-                TapAndPanGestureRecognizer:
-                    GestureRecognizerFactoryWithHandlers<
-                      TapAndPanGestureRecognizer
-                    >(
-                      () => TapAndPanGestureRecognizer(
-                        supportedDevices: const {
-                          PointerDeviceKind.mouse,
-                          PointerDeviceKind.trackpad,
-                        },
-                      ),
-                      (it) => it
-                        ..dragStartBehavior = DragStartBehavior.down
-                        ..onTapDown = _pressed
-                        ..onDragUpdate = _dragged,
-                    ),
-                LongPressGestureRecognizer:
-                    GestureRecognizerFactoryWithHandlers<
-                      LongPressGestureRecognizer
-                    >(
-                      () => LongPressGestureRecognizer(
-                        supportedDevices: const {
-                          PointerDeviceKind.touch,
-                          PointerDeviceKind.stylus,
-                        },
-                      ),
-                      (it) => it.onLongPressStart = (details) {
-                        widget.focusNode.requestFocus();
-                        _taps = 2;
-                        _text.select(
-                          _around(
-                            _render.offsetAt(
-                              _render.globalToLocal(details.globalPosition),
-                            ),
-                          ),
-                        );
-                        _openMenu(details.globalPosition);
-                      },
-                    ),
-                // A finger that moves scrolls, and one that rests writes.
-                TapGestureRecognizer:
-                    GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                      () => TapGestureRecognizer(
-                        supportedDevices: const {
-                          PointerDeviceKind.touch,
-                          PointerDeviceKind.stylus,
-                          PointerDeviceKind.mouse,
-                          PointerDeviceKind.trackpad,
-                        },
-                      ),
-                      (it) => it
-                        ..onSecondaryTapUp = (details) {
-                          widget.focusNode.requestFocus();
-                          _openMenu(details.globalPosition);
-                        }
-                        ..onTapUp = (details) {
-                          // The mouse has done its work when it was pressed.
-                          if (details.kind == PointerDeviceKind.mouse ||
-                              details.kind == PointerDeviceKind.trackpad) {
-                            return;
-                          }
-                          widget.focusNode.requestFocus();
-                          _attachAgain();
-                          _moveTo(
-                            _render.offsetAt(
-                              _render.globalToLocal(details.globalPosition),
-                            ),
-                            collapse: true,
-                          );
-                        },
-                    ),
-              },
-              child: SingleChildScrollView(
+          onKeyEvent: _offerKey,
+          child: OverlayPortal(
+            controller: _offer,
+            overlayChildBuilder: _offered,
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
                 controller: _scroll,
-                padding: widget.padding,
-                child: _Page(
-                  key: _page,
-                  controller: _text,
-                  look: MarkdownLook(colors),
-                  scroll: _scroll,
-                  caretShows: _caretShows,
-                  focusNode: widget.focusNode,
-                  label: widget.label,
-                  scaler: MediaQuery.textScalerOf(context),
-                  spelling: widget.spelling,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: math.max(
+                          0,
+                          constraints.maxHeight -
+                              (widget.below == null
+                                  ? 0
+                                  : WritingMetrics.linksHere),
+                        ),
+                      ),
+                      child: _pressable(colors),
+                    ),
+                    ?widget.below,
+                  ],
                 ),
               ),
             ),
@@ -767,12 +858,112 @@ class _WritingAreaState extends State<WritingArea> with TextInputClient {
       ),
     );
   }
+
+  /// The text with the room around it, where it can be pressed.
+  Widget _pressable(AppColors colors) => MouseRegion(
+    cursor: SystemMouseCursors.text,
+    child: RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        TapAndPanGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<TapAndPanGestureRecognizer>(
+              () => TapAndPanGestureRecognizer(
+                supportedDevices: const {
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.trackpad,
+                },
+              ),
+              (it) => it
+                ..dragStartBehavior = DragStartBehavior.down
+                ..onTapDown = _pressed
+                ..onDragUpdate = _dragged,
+            ),
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(
+                supportedDevices: const {
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.stylus,
+                },
+              ),
+              (it) => it.onLongPressStart = (details) {
+                widget.focusNode.requestFocus();
+                _taps = 2;
+                _text.select(
+                  _around(
+                    _render.offsetAt(
+                      _render.globalToLocal(details.globalPosition),
+                    ),
+                  ),
+                );
+                _openMenu(details.globalPosition);
+              },
+            ),
+        // A finger that moves scrolls, and one that rests writes.
+        TapGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              () => TapGestureRecognizer(
+                supportedDevices: const {
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.stylus,
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.trackpad,
+                },
+              ),
+              (it) => it
+                ..onSecondaryTapUp = (details) {
+                  widget.focusNode.requestFocus();
+                  _openMenu(details.globalPosition);
+                }
+                ..onTapUp = (details) {
+                  // The mouse has done its work when it was pressed.
+                  if (details.kind == PointerDeviceKind.mouse ||
+                      details.kind == PointerDeviceKind.trackpad) {
+                    return;
+                  }
+                  widget.focusNode.requestFocus();
+                  _attachAgain();
+                  _moveTo(
+                    _render.offsetAt(
+                      _render.globalToLocal(details.globalPosition),
+                    ),
+                    collapse: true,
+                  );
+                },
+            ),
+      },
+      child: Padding(
+        padding: widget.padding,
+        child: _Page(
+          key: _page,
+          controller: _text,
+          look: MarkdownLook(colors),
+          scroll: _scroll,
+          caretShows: _caretShows,
+          focusNode: widget.focusNode,
+          label: widget.label,
+          scaler: MediaQuery.textScalerOf(context),
+          spelling: widget.spelling,
+        ),
+      ),
+    ),
+  );
+}
+
+class _SignIntent extends Intent {
+  const _SignIntent(this.sign);
+
+  final String sign;
 }
 
 class _MarkIntent extends Intent {
-  const _MarkIntent(this.sign);
+  const _MarkIntent(this.kind);
 
-  final String sign;
+  final MarkKind kind;
+}
+
+class _FollowIntent extends Intent {
+  const _FollowIntent();
 }
 
 class _Page extends LeafRenderObjectWidget {

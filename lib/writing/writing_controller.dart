@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'formatting.dart';
+import 'marks.dart';
 
 /// One line of the source, which is one paragraph on the page.
 ///
@@ -226,6 +227,76 @@ class WritingController extends ChangeNotifier {
       selection: TextSelection(
         baseOffset: from + edited.start,
         extentOffset: from + edited.end,
+      ),
+    );
+  }
+
+  static final _lineStart = RegExp(
+    r'^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]?)+|(?:[-*+]|\d{1,9}[.)])[ \t]+)?',
+  );
+  static final _sentenceEnd = RegExp(r'[.!?…]+["»”’)\]]*(?=\s)');
+
+  /// Marks the selection, or else the sentence with the caret. In a mark of the
+  /// same kind already, it takes that away. A note to oneself is new words, so
+  /// without a selection it makes room for them.
+  void mark(MarkKind kind) {
+    final index = lineAt(_selection.start);
+    if (index != lineAt(_selection.end)) return;
+    final from = _starts[index];
+    final line = _lines[index].text;
+    final sign = kind.sign;
+    final (start, end) = (_selection.start - from, _selection.end - from);
+    for (final own in marksIn(line)) {
+      if (own.kind == kind && own.start <= start && own.end >= end) {
+        int moved(int at) =>
+            from +
+            own.start +
+            (at - own.start - sign.length).clamp(0, own.words.length);
+        replace(
+          from + own.start,
+          from + own.end,
+          own.words,
+          selection: TextSelection(
+            baseOffset: moved(start),
+            extentOffset: moved(end),
+          ),
+        );
+        return;
+      }
+    }
+    if (!_selection.isCollapsed) return toggleMark(sign);
+    if (kind == MarkKind.note) {
+      final gap = start > 0 && line[start - 1].trim().isNotEmpty ? ' ' : '';
+      replace(
+        _selection.start,
+        _selection.start,
+        '$gap$sign$sign',
+        selection: TextSelection.collapsed(
+          offset: _selection.start + gap.length + sign.length,
+        ),
+      );
+      return;
+    }
+    var first = _lineStart.firstMatch(line)!.end;
+    var last = line.trimRight().length;
+    for (final stop in _sentenceEnd.allMatches(line)) {
+      if (stop.end < start) {
+        first = stop.end;
+      } else {
+        last = stop.end;
+        break;
+      }
+    }
+    while (first < last && line[first].trim().isEmpty) {
+      first++;
+    }
+    if (first >= last) return;
+    replace(
+      from + first,
+      from + last,
+      '$sign${line.substring(first, last)}$sign',
+      selection: TextSelection.collapsed(
+        offset: from + start.clamp(first, last) + sign.length,
       ),
     );
   }
