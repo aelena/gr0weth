@@ -16,7 +16,17 @@
 - **On a phone or tablet** there is no `books`: there is no folder to choose.
 - **`open`** asks Scholion for the book only. It has no link to a place yet, and the book must be in its library.
 
+## Stage 2: meaning
+
+**Measured** with random directions for 125,000 passages: a search takes 0.4 seconds for a selection and 1.6 for a long text, and the index is 430 MB. **Not tried yet:** the real model, so neither its speed on the owner's computer nor how well it finds. Thirty questions whose answers the owner knows will tell.
+
+- **Ollama with `qwen3-embedding:0.6b`** (639 MB), always at `127.0.0.1`. The address is not a setting, so the books cannot go anywhere else by mistake. The app offers to let Ollama fetch the model.
+- **It begins when the user says so** (`find by meaning`), eight passages at a time, each kept at once. It goes on at the next start until the user presses `stop`. Without a graphics card the first time may take 6 to 10 hours.
+- **768 numbers of one byte each** for a passage, compared one by one. No database for vectors is needed at this size.
+- **Both ways are mixed by rank:** what is high in both lists comes first. Without Ollama, `quotes` still finds by words.
+- **A long text is looked for in up to eight parts,** because one direction for all of it would say little.
+- **A passage that shares no word with the text is shown whole,** since nothing says which sentence is meant.
+
 ## Later stages
 
-- **Meaning:** Ollama with Qwen3-Embedding 0.6B. Without a graphics card the first indexing may take 6 to 10 hours, so it has to be as easy to stop as stage 1.
-- **Vectors** need no database of their own: comparing 170,000 takes 0.12 seconds on one core.
+- **Scanned PDFs** need their text recognised. Windows and macOS can both do it themselves.

@@ -6,7 +6,10 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gr0weth/data/book_index.dart';
 import 'package:gr0weth/data/book_text.dart';
+import 'package:gr0weth/data/meaning.dart';
 import 'package:gr0weth/data/pdf_text.dart';
+import 'package:gr0weth/data/settings.dart';
+import 'package:gr0weth/features/books_controller.dart';
 import 'package:path/path.dart' as p;
 
 import '../remove_folder.dart';
@@ -86,6 +89,9 @@ Uint8List pdf(List<List<String>> pages) {
 }
 
 void main() {
+  // The test framework answers every request itself otherwise.
+  setUp(() => HttpOverrides.global = null);
+
   test('an EPUB gives its paragraphs and chapters', () {
     final book = readBook(
       epub(
@@ -231,6 +237,72 @@ void main() {
       books.renameSync('${books.path} away');
       await expectLater(read(), throwsA(isA<FileSystemException>()));
       expect((await index.count()).books, 1);
+    });
+
+    test('finds by meaning what shares no word', () async {
+      put('a.epub', epub('<p>The sea is deep.</p>', title: 'A'));
+      put('b.epub', epub('<p>Bread needs time.</p>', title: 'B'));
+      final asked = <String>[];
+      var hasModel = false;
+      // Knows two things only.
+      final ollama = await HttpServer.bind('127.0.0.1', 0);
+      ollama.listen((request) async {
+        final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+        if (request.uri.path == '/api/pull') {
+          hasModel = true;
+          request.response.write(
+            '{"status":"x","total":2000000,"completed":1000000}\n'
+            '{"status":"success"}\n',
+          );
+        } else if (!hasModel) {
+          request.response.statusCode = 404;
+        } else {
+          final texts = (body['input'] as List).cast<String>();
+          asked.addAll(texts);
+          request.response.write(
+            jsonEncode({
+              'embeddings': [
+                for (final text in texts)
+                  if (text.contains(RegExp('sea|mar')))
+                    [0.9, 0.1, 0.0]
+                  else
+                    [0.0, 0.2, 0.9],
+              ],
+            }),
+          );
+        }
+        await request.response.close();
+      });
+      final own = BookIndex(
+        index.path,
+        meaning: Meaning(address: 'http://127.0.0.1:${ollama.port}'),
+      );
+      final settings = await Settings.load(p.join(folder.path, 'set'));
+      final controller = BooksController(settings, own);
+      addTearDown(controller.dispose);
+      await controller.choose(books.path);
+      await controller.understand();
+      expect(controller.meaningTrouble, MeaningTrouble.noModel);
+      await controller.fetchModel();
+      expect(controller.meaningTrouble, isNull);
+      expect(controller.count!.understood, 2);
+      expect(
+        asked,
+        // In the order of the folder, which differs between systems.
+        unorderedEquals(['A\nThe sea is deep.', 'B\nBread needs time.']),
+      );
+
+      final found = await controller.search('El mar');
+      expect(found.first.passage.text, 'The sea is deep.');
+      // Without Ollama the words are still there.
+      await ollama.close(force: true);
+      final words = await controller.search('Bread');
+      expect(words.single.passage.title, 'B');
+      expect(controller.meaningTrouble, MeaningTrouble.notRunning);
+
+      // A book that is gone takes its meaning along.
+      File(p.join(books.path, 'a.epub')).deleteSync();
+      expect((await read()).$1.understood, 1);
     });
 
     test('a broken index is made again', () async {
