@@ -14,7 +14,7 @@
 - **Search by words** uses the 24 words of the text that say most, and gives at most three passages from a book. Only the nearest sentences are shown, about 60 words.
 - **With a provider, `quotes` sends up to 40 of these** along with the highlights. The set-up says so, and `sent` shows them. The user asks for it each time.
 - **On a phone or tablet** there is no `books`: there is no folder to choose.
-- **`open`** asks Scholion for the book only. It has no link to a place yet, and the book must be in its library.
+- **`open`** leads to the book in Scholion, which must be in its library: see stage 5.
 
 ## Stage 2: meaning
 
@@ -43,6 +43,8 @@
 - **The function is called straight from Dart**, in the isolate that reads the books, so a page never passes through the interface.
 - **A new version of the index starts again,** also with the scans. Before the first release, later changes should keep what took hours.
 
-## Later stages
+## Stage 5: opening the passage
 
-- **Opening a book at the place** needs a new kind of link in Scholion.
+- **A link names the place:** `page` for a PDF, counted in the file, and `find` with the first eight words for an e-book. Scholion understands both from its pull request on links to a place. Before that it opens the book only.
+- **Scholion says whether it has the book,** because only Scholion knows its library. While a link is opened, and only then, the app adds where the file is on this computer (`file`), so that Scholion can offer to add the book and go on to the passage. The link in a text never has it: a text can be shared, and the folder can move. Without the file the link opens as before.
+- **A passage can run on to the next page,** and the link leads to the page where it begins.
