@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../data/book_index.dart';
+import '../data/meaning.dart';
 import '../design/tokens.dart';
 import '../features/books_controller.dart';
 import 'word_button.dart';
@@ -45,7 +47,7 @@ class BooksPart extends StatelessWidget {
             ),
           if (books.trouble case final trouble?)
             Text(trouble, style: AppType.body.copyWith(color: colors.accent)),
-          if (books.isReading)
+          if (books.isReading && !books.isUnderstanding)
             Text(
               step == null
                   ? 'Looking for new books…'
@@ -55,9 +57,9 @@ class BooksPart extends StatelessWidget {
           Wrap(
             spacing: Space.m,
             children: [
-              if (books.isReading)
+              if (books.isReading && !books.isUnderstanding)
                 WordButton('stop', onPressed: books.stop)
-              else ...[
+              else if (!books.isReading) ...[
                 WordButton(
                   folder == null ? 'choose folder' : 'change folder',
                   onPressed: onChoose,
@@ -71,6 +73,8 @@ class BooksPart extends StatelessWidget {
               ],
             ],
           ),
+          if (folder != null && count != null && count.passages > 0)
+            ..._meaning(count, hint, body, colors),
           if (count != null && count.troubles.isNotEmpty) ...[
             const SizedBox(height: Space.m),
             Text(
@@ -88,11 +92,73 @@ class BooksPart extends StatelessWidget {
     },
   );
 
-  static String _many(int count, String what) {
-    final digits = '$count'.replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+$)'),
-      (_) => ',',
-    );
-    return '$digits $what${count == 1 ? '' : 's'}';
+  List<Widget> _meaning(
+    BookCount count,
+    TextStyle hint,
+    TextStyle body,
+    AppColors colors,
+  ) {
+    final understood = books.isUnderstanding
+        ? books.step?.done ?? count.understood
+        : count.understood;
+    final isAll = understood >= count.passages;
+    final left = books.left;
+    return [
+      const SizedBox(height: Space.m),
+      Text(
+        isAll
+            ? 'Found by meaning too'
+            : understood == 0
+            ? 'Found by words only'
+            : 'By meaning: ${_digits(understood)} '
+                  'of ${_digits(count.passages)}',
+        style: body,
+      ),
+      if (understood == 0 && !books.isUnderstanding)
+        Text(
+          'By meaning, a text finds what says the same in other words or '
+          'another language. It needs Ollama on this computer, and the first '
+          'time takes hours. You can stop and go on whenever you like.',
+          style: hint,
+        ),
+      if (left != null) Text('about ${_time(left)} left', style: hint),
+      if (books.fetched case final part?)
+        Text('Fetching the model: ${(part * 100).round()}%', style: hint),
+      if (books.meaningTrouble case final trouble?)
+        Text(switch (trouble) {
+          MeaningTrouble.notRunning =>
+            'Ollama does not answer. Get it from ollama.com and start it.',
+          MeaningTrouble.noModel =>
+            'Ollama is there, but not the model for this.',
+          MeaningTrouble.failed =>
+            'Ollama did not manage. What is done so far is kept.',
+        }, style: AppType.body.copyWith(color: colors.accent)),
+      if (books.isUnderstanding)
+        WordButton('stop', onPressed: books.stop)
+      else if (!books.isReading && books.fetched == null)
+        if (books.meaningTrouble == MeaningTrouble.noModel)
+          WordButton(
+            'get it, ${Meaning.modelSize}',
+            label: 'Let Ollama get the model, ${Meaning.modelSize}',
+            onPressed: books.fetchModel,
+          )
+        else if (!isAll)
+          WordButton(
+            understood == 0 ? 'find by meaning' : 'go on',
+            label: 'Go on with finding by meaning',
+            onPressed: books.understand,
+          ),
+    ];
   }
+
+  static String _time(Duration left) => left.inMinutes < 90
+      ? _many(left.inMinutes + 1, 'minute')
+      : _many((left.inMinutes / 60).round(), 'hour');
+
+  static String _many(int count, String what) {
+    return '${_digits(count)} $what${count == 1 ? '' : 's'}';
+  }
+
+  static String _digits(int count) =>
+      '$count'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
 }

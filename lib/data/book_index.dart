@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'book_text.dart';
+import 'meaning.dart';
 import 'passages.dart';
 import 'plain.dart';
 
@@ -27,6 +28,9 @@ String bookIdOf(List<int> hash) {
 typedef BookCount = ({
   int books,
   int passages,
+
+  /// How many of the passages can be found by meaning.
+  int understood,
   List<({String path, BookTrouble trouble})> troubles,
 });
 
@@ -49,11 +53,12 @@ class BookReading {
 /// The words of the user's books, in a database that can be thrown away and
 /// made again. The books themselves are only ever read.
 class BookIndex implements PassageSource {
-  BookIndex(this.path);
+  BookIndex(this.path, {this.meaning = const Meaning()});
 
   final String path;
+  final Meaning meaning;
 
-  static const _version = 1;
+  static const _version = 2;
 
   static Database _open(String path) {
     Directory(p.dirname(path)).createSync(recursive: true);
@@ -80,6 +85,7 @@ class BookIndex implements PassageSource {
         BEGIN IMMEDIATE;
         DROP TABLE IF EXISTS terms;
         DROP TABLE IF EXISTS words;
+        DROP TABLE IF EXISTS meanings;
         DROP TABLE IF EXISTS passages;
         DROP TABLE IF EXISTS books;
         DROP TABLE IF EXISTS files;
@@ -104,6 +110,11 @@ class BookIndex implements PassageSource {
           text TEXT NOT NULL
         );
         CREATE INDEX passages_book ON passages (book);
+        CREATE TABLE meanings (
+          passage INTEGER PRIMARY KEY,
+          length REAL NOT NULL,
+          parts BLOB NOT NULL
+        );
         CREATE VIRTUAL TABLE words USING fts5 (
           text, content = 'passages', content_rowid = 'id',
           tokenize = 'unicode61 remove_diacritics 2'
@@ -133,10 +144,13 @@ class BookIndex implements PassageSource {
     return Isolate.run(() => _with(path, _count));
   }
 
+  static int _number(Database db, String query) =>
+      db.select(query).first.values.first! as int;
+
   static BookCount _count(Database db) => (
-    books: db.select('SELECT count(*) FROM books').first.values.first! as int,
-    passages:
-        db.select('SELECT count(*) FROM passages').first.values.first! as int,
+    books: _number(db, 'SELECT count(*) FROM books'),
+    passages: _number(db, 'SELECT count(*) FROM passages'),
+    understood: _number(db, 'SELECT count(*) FROM meanings'),
     troubles: [
       for (final row in db.select(
         'SELECT path, trouble FROM files WHERE trouble IS NOT NULL '
@@ -155,6 +169,34 @@ class BookIndex implements PassageSource {
     String folder, {
     required void Function(BookStep step) onStep,
     void Function(BookReading reading)? onStart,
+  }) {
+    final path = this.path;
+    return _work(
+      (tell) => _readAll(path, folder, tell),
+      onStart: onStart,
+      onStep: onStep,
+    );
+  }
+
+  /// Finds out what the passages are about that have not been asked about yet.
+  /// This takes hours for a large library without a graphics card. Each part is
+  /// kept at once.
+  Future<BookCount> understand({
+    required void Function(BookStep step) onStep,
+    void Function(BookReading reading)? onStart,
+  }) {
+    final (path, meaning) = (this.path, this.meaning);
+    return _work(
+      (tell) => _understandAll(path, meaning, tell),
+      onStart: onStart,
+      onStep: onStep,
+    );
+  }
+
+  static Future<BookCount> _work(
+    Future<BookCount> Function(SendPort tell) work, {
+    required void Function(BookStep step) onStep,
+    void Function(BookReading reading)? onStart,
   }) async {
     final reading = BookReading._();
     onStart?.call(reading);
@@ -168,11 +210,65 @@ class BookIndex implements PassageSource {
       }
     });
     try {
-      final (path, tell) = (this.path, port.sendPort);
-      return await Isolate.run(() => _readAll(path, folder, tell));
+      return await _apart(work, port.sendPort);
     } finally {
       await steps.cancel();
       port.close();
+    }
+  }
+
+  /// On its own, so that nothing else is sent along to the other isolate.
+  static Future<BookCount> _apart(
+    Future<BookCount> Function(SendPort tell) work,
+    SendPort tell,
+  ) => Isolate.run(() => work(tell));
+
+  /// Small enough for a stop to be quick without a graphics card.
+  static const _atOnce = 8;
+
+  static Future<BookCount> _understandAll(
+    String path,
+    Meaning meaning,
+    SendPort tell,
+  ) async {
+    final orders = ReceivePort();
+    var isOff = false;
+    orders.listen((_) => isOff = true);
+    tell.send(orders.sendPort);
+    final db = _open(path);
+    try {
+      final all = _number(db, 'SELECT count(*) FROM passages');
+      var done = _number(db, 'SELECT count(*) FROM meanings');
+      var last = 0;
+      while (!isOff) {
+        tell.send((done: done, all: all, name: ''));
+        final rows = db.select(
+          'SELECT p.id, p.text, b.title FROM passages p '
+          'JOIN books b ON b.id = p.book '
+          'WHERE p.id > ? AND p.id NOT IN (SELECT passage FROM meanings) '
+          'ORDER BY p.id LIMIT $_atOnce',
+          [last],
+        );
+        if (rows.isEmpty) break;
+        final found = await meaning.ofPassages([
+          for (final row in rows) '${row['title']}\n${row['text']}',
+        ]);
+        db.execute('BEGIN IMMEDIATE');
+        for (final (i, row) in rows.indexed) {
+          db.execute('REPLACE INTO meanings VALUES (?, ?, ?)', [
+            row['id'],
+            found[i].length,
+            Uint8List.sublistView(found[i].parts),
+          ]);
+        }
+        db.execute('COMMIT');
+        last = rows.last['id'] as int;
+        done += rows.length;
+      }
+      return _count(db);
+    } finally {
+      db.close();
+      orders.close();
     }
   }
 
@@ -324,6 +420,11 @@ class BookIndex implements PassageSource {
           "SELECT 'delete', id, text FROM passages WHERE book = ?",
           [id],
         );
+        db.execute(
+          'DELETE FROM meanings WHERE passage IN '
+          '(SELECT id FROM passages WHERE book = ?)',
+          [id],
+        );
         db.execute('DELETE FROM passages WHERE book = ?', [id]);
         db.execute('DELETE FROM books WHERE id = ?', [id]);
         db.execute('COMMIT');
@@ -337,51 +438,119 @@ class BookIndex implements PassageSource {
   /// At most this many from one book, so that one cannot crowd out the others.
   static const _perBook = 3;
 
+  /// By words only. See [searchAlso] for the meaning.
   @override
   Future<List<({Passage passage, bool isNear})>> search(
     String query, {
     int limit = 7,
+  }) => searchAlso(query, const [], limit: limit);
+
+  /// By words, and by what the parts of the query are about.
+  Future<List<({Passage passage, bool isNear})>> searchAlso(
+    String query,
+    List<Direction> about, {
+    int limit = 7,
   }) {
     final path = this.path;
-    return Isolate.run(() => _with(path, (db) => _search(db, query, limit)));
+    return Isolate.run(
+      () => _with(path, (db) => _search(db, query, about, limit)),
+    );
   }
 
   static List<({Passage passage, bool isNear})> _search(
     Database db,
     String query,
+    List<Direction> about,
     int limit,
   ) {
     final terms = _tellingTerms(db, query);
-    if (terms.isEmpty) return const [];
-    final rows = db.select(
-      'SELECT p.id, p.book, p.place, p.page, p.text, b.title, b.authors '
-      'FROM words JOIN passages p ON p.id = words.rowid '
-      'JOIN books b ON b.id = p.book '
-      'WHERE words MATCH ? ORDER BY bm25(words) LIMIT ?',
-      [terms.map((term) => '"$term"*').join(' OR '), limit * 8],
+    final byWords = [
+      if (terms.isNotEmpty)
+        for (final row in db.select(
+          'SELECT rowid FROM words WHERE words MATCH ? '
+          'ORDER BY bm25(words) LIMIT ?',
+          [terms.map((term) => '"$term"*').join(' OR '), limit * 8],
+        ))
+          row.values.first! as int,
+    ];
+    final byMeaning = _nearest(db, about, limit * 4);
+    // What both ways find comes first. The ranks count and not the weights,
+    // which cannot be compared.
+    final weights = <int, double>{};
+    for (final list in [byWords, byMeaning]) {
+      for (final (rank, id) in list.indexed) {
+        weights[id] = (weights[id] ?? 0) + 1 / (60 + rank);
+      }
+    }
+    final order = [...weights.keys]
+      ..sort((a, b) => weights[b]!.compareTo(weights[a]!));
+
+    final one = db.prepare(
+      'SELECT p.book, p.place, p.text, b.title, b.authors FROM passages p '
+      'JOIN books b ON b.id = p.book WHERE p.id = ?',
     );
     final perBook = <String, int>{};
-    return [
-      for (final row in rows)
-        if ((perBook[row['book'] as String] =
-                (perBook[row['book'] as String] ?? 0) + 1) <=
-            _perBook)
-          (
-            passage: Passage(
-              id: '${row['book']}/${row['id']}',
-              text: nearestPart(row['text'] as String, terms),
-              title: row['title'] as String,
-              authors: [
-                ...(row['authors'] as String)
-                    .split('\n')
-                    .where((name) => name.isNotEmpty),
-              ],
-              place: row['place'] as String,
-              link: Uri.parse('scholion://open?book=${row['book']}'),
-            ),
-            isNear: true,
+    final found = <({Passage passage, bool isNear})>[];
+    try {
+      for (final id in order) {
+        if (found.length == limit) break;
+        final row = one.select([id]).first;
+        final book = row['book'] as String;
+        perBook[book] = (perBook[book] ?? 0) + 1;
+        if (perBook[book]! > _perBook) continue;
+        found.add((
+          passage: Passage(
+            id: '$book/$id',
+            text: nearestPart(row['text'] as String, terms),
+            title: row['title'] as String,
+            authors: [
+              ...(row['authors'] as String)
+                  .split('\n')
+                  .where((name) => name.isNotEmpty),
+            ],
+            place: row['place'] as String,
+            link: Uri.parse('scholion://open?book=$book'),
           ),
-    ].take(limit).toList();
+          isNear: true,
+        ));
+      }
+    } finally {
+      one.close();
+    }
+    return found;
+  }
+
+  /// The passages whose direction is nearest to one of [about].
+  static List<int> _nearest(Database db, List<Direction> about, int limit) {
+    if (about.isEmpty) return const [];
+    final best = <({int id, double near})>[];
+    var least = -1.0;
+    void cut() {
+      best.sort((a, b) => b.near.compareTo(a.near));
+      if (best.length > limit) best.removeRange(limit, best.length);
+      if (best.length == limit) least = best.last.near;
+    }
+
+    final all = db.prepare('SELECT passage, length, parts FROM meanings');
+    try {
+      final rows = all.selectCursor();
+      while (rows.moveNext()) {
+        final row = rows.current;
+        final parts = Int8List.sublistView(row.columnAt(2) as Uint8List);
+        final length = row.columnAt(1) as double;
+        var near = -1.0;
+        for (final one in about) {
+          near = math.max(near, likeness(one, parts, length));
+        }
+        if (near <= least) continue;
+        best.add((id: row.columnAt(0) as int, near: near));
+        if (best.length >= limit * 4) cut();
+      }
+    } finally {
+      all.close();
+    }
+    cut();
+    return [for (final one in best) one.id];
   }
 
   /// The beginnings of the words in [query] that say most: often there, and
@@ -391,8 +560,7 @@ class BookIndex implements PassageSource {
     for (final term in wordStarts(query)) {
       times[term] = (times[term] ?? 0) + 1;
     }
-    final all =
-        db.select('SELECT count(*) FROM passages').first.values.first! as int;
+    final all = _number(db, 'SELECT count(*) FROM passages');
     final among = db.prepare(
       'SELECT coalesce(sum(doc), 0) FROM terms WHERE term >= ? AND term < ?',
     );
@@ -457,6 +625,23 @@ final _betweenSentences = RegExp(
   unicode: true,
 );
 
+/// The parts of a text to look for, each about one thing: its passages, and
+/// some of them from all over a long text.
+List<String> partsToFind(String text) {
+  const most = 8;
+  final parts = intoPassages([
+    for (final block in text.split(RegExp(r'\n\s*\n')))
+      if (block.trim().isNotEmpty)
+        (text: oneLine(block), place: '', page: null),
+  ]);
+  return [
+    if (parts.length <= most)
+      for (final part in parts) part.text
+    else
+      for (var i = 0; i < most; i++) parts[i * parts.length ~/ most].text,
+  ];
+}
+
 List<String> sentencesIn(String text) => text.split(_betweenSentences);
 
 final _word = RegExp(r'[\p{L}\p{N}]{4,}', unicode: true);
@@ -469,8 +654,10 @@ Iterable<String> wordStarts(String text) => _word
     );
 
 /// The sentences of [passage] that have most of [terms], as they stand, in
-/// about 60 words: a whole passage is too long beside a text.
+/// about 60 words: a whole passage is too long beside a text. Without any of
+/// them nothing says which part is meant, so it is given whole.
 String nearestPart(String passage, List<String> terms) {
+  if (!wordStarts(passage).any(terms.contains)) return passage;
   final cuts = [
     0,
     for (final match in RegExp(

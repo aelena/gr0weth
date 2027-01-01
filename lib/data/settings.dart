@@ -26,6 +26,9 @@ class Settings {
   String? get lastText => _string('last_text');
   String? get books => _string('books');
 
+  /// Whether the books are to be found by meaning too.
+  bool get byMeaning => _values['by_meaning'] == true;
+
   String? _string(String name) => switch (_values[name]) {
     final String value => value,
     _ => null,
@@ -52,10 +55,16 @@ class Settings {
     _save();
   }
 
-  void remember({String? folder, String? lastText, String? books}) {
+  void remember({
+    String? folder,
+    String? lastText,
+    String? books,
+    bool? byMeaning,
+  }) {
     if (folder != null) _values['folder'] = folder;
     if (lastText != null) _values['last_text'] = lastText;
     if (books != null) _values['books'] = books;
+    if (byMeaning != null) _values['by_meaning'] = byMeaning;
     _save();
   }
 

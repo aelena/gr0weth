@@ -298,6 +298,7 @@ void main() {
       (
         books: 274,
         passages: 114250,
+        understood: 12304,
         troubles: const [
           (path: 'Historia/Actas de 1812.pdf', trouble: BookTrouble.noText),
           (path: 'Novela/Prestado.epub', trouble: BookTrouble.protected),
@@ -310,6 +311,9 @@ void main() {
     await t.tap(find.text('books'));
     await t.pumpAndSettle();
     await picture(t, 'books_wide_light');
+    books.show(books.count!, (done: 12304, all: 114250, name: ''));
+    await t.pumpAndSettle();
+    await picture(t, 'books_meaning_wide_light');
   });
 
   testWidgets('apply changes those letters and nothing else', (t) async {
